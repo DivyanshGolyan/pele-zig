@@ -89,3 +89,14 @@ test "$status" = 0
 The six timing processes also cover `sequence:1`, `gantt:0` and `pie:0` with `--rui`. `--details` prints each run's 31 samples in nanoseconds and all 522 corpus records in the same column order as the timed rows, without timing columns. Total is the maximum simultaneous requested bytes across both allocators. The output column is final PNG length and raster is peak image bytes less that length. Neither column measures an independent peak.
 
 At `9889aa5` the Rui modes have one additional fallback. `swimlane:12` returns `UnsupportedSyntax` because the monospace decision label `Can support solve it?` exceeds the 200-pixel node text limit. The same fixture succeeds with default metrics. The probe still expects 520 successful PNGs. It reports unexpected statuses after printing the full corpus summary and exits with a failure on this pre-fix revision.
+
+At `ddc0343` all four modes produced 520 PNGs, including all 13 swimlane examples. The two fallbacks were `flowchart:69` (external image) and `gantt:6` (empty diagram). Default SVG and PNG comparisons were unchanged.
+
+| Mode | Corpus peak requested bytes | Peak case | Example median / p95 ms |
+| --- | ---: | --- | ---: |
+| Inline light | 414,430 | c4:3 | 2.33 / 2.47 |
+| Inline dark | 414,453 | c4:3 | 2.35 / 2.45 |
+| Expanded light | 1,398,751 | ishikawa:0 | 7.92 / 8.21 |
+| Expanded dark | 1,398,778 | ishikawa:0 | 8.00 / 8.33 |
+
+The example was a four-input, three-output flowchart with a shared center. Each row uses 186 warm conversions across six processes on a shared M1 Pro (Zig 0.17.1 ReleaseFast). These peaks exclude allocator overhead, stack, process footprint and terminal memory. Timings describe that example, not tail latency across the corpus.
