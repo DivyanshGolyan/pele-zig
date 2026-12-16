@@ -103,6 +103,12 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     if (std.mem.eql(u8, kind, "classDiagram") or std.mem.eql(u8, kind, "classDiagram-v2")) return @import("class.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "eventmodeling")) return @import("eventmodeling.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "wardley-beta")) return @import("wardley.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "agentflow-beta")) return @import("agentflow.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "architecture-beta")) return @import("architecture.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "swimlane-beta")) return @import("swimlane.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "block") or std.mem.eql(u8, kind, "block-beta")) return @import("block.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "C4Context") or std.mem.eql(u8, kind, "C4Container") or std.mem.eql(u8, kind, "C4Component") or std.mem.eql(u8, kind, "C4Dynamic") or std.mem.eql(u8, kind, "C4Deployment")) return @import("c4.zig").render(temp, body, out);
+    if (std.ascii.eqlIgnoreCase(kind, "requirementDiagram")) return @import("requirement.zig").render(temp, body, out);
     var words = std.mem.tokenizeAny(u8, body, " \n\r\t;");
     const name = words.next() orelse return error.InvalidDiagram;
     if (std.mem.eql(u8, name, "info")) {
