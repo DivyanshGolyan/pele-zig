@@ -7,12 +7,39 @@ pub const parseFlowchart = @import("parser.zig").parse;
 pub const layoutFlowchart = @import("layout.zig").layout;
 pub const writeFlowchart = @import("flow_svg.zig").write;
 
+pub const Link = struct { id: []const u8, href: []const u8, internal: bool };
+
 pub const Metadata = struct {
     type: []const u8,
     mermaidType: []const u8,
     width: f64,
     height: f64,
+    links: []const Link = &.{},
+    storage: ?std.heap.ArenaAllocator = null,
+
+    pub fn deinit(self: *Metadata) void {
+        if (self.storage) |arena| arena.deinit();
+        self.* = undefined;
+    }
 };
+
+fn header(body: []const u8) ![]const u8 {
+    var lines = std.mem.splitScalar(u8, body, '\n');
+    var front = false;
+    var first = true;
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (std.mem.eql(u8, line, "---") and (first or front)) {
+            first = false;
+            front = !front;
+            continue;
+        }
+        first = false;
+        if (front or line.len == 0 or std.mem.startsWith(u8, line, "%%")) continue;
+        return line;
+    }
+    return error.InvalidDiagram;
+}
 
 /// Writes UTF-8 SVG. On failure discard any partial output. The caller can
 /// impose independent budgets with a bounded scratch allocator and writer.
@@ -20,8 +47,32 @@ pub fn render(scratch: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     if (!std.unicode.utf8ValidateSlice(source)) return error.InvalidDiagram;
     var arena = std.heap.ArenaAllocator.init(scratch);
     defer arena.deinit();
-    const temp = arena.allocator();
+    var result = try renderInArena(arena.allocator(), source, out);
+    if (result.links.len > 0) {
+        var retained = std.heap.ArenaAllocator.init(scratch);
+        errdefer retained.deinit();
+        const a = retained.allocator();
+        const links = try a.alloc(Link, result.links.len);
+        for (links, result.links) |*dst, link| dst.* = .{ .id = try a.dupe(u8, link.id), .href = try a.dupe(u8, link.href), .internal = link.internal };
+        result.links = links;
+        result.storage = retained;
+    }
+    return result;
+}
+
+fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Writer) !Metadata {
     const body = std.mem.trim(u8, source, " \n\r\t");
+    const first = try header(body);
+    var tokens = std.mem.tokenizeAny(u8, first, " \t;:");
+    const kind = tokens.next() orelse return error.InvalidDiagram;
+    if (std.mem.eql(u8, kind, "treeView-beta")) return @import("treeview.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "pie")) return @import("pie.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "timeline")) return @import("timeline.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "packet")) return @import("packet.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "packet-beta")) return @import("packet.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "journey")) return @import("journey.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "mindmap")) return @import("mindmap.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "radar-beta")) return @import("radar.zig").render(temp, body, out);
     var words = std.mem.tokenizeAny(u8, body, " \n\r\t;");
     const name = words.next() orelse return error.InvalidDiagram;
     if (std.mem.eql(u8, name, "info")) {

@@ -15,7 +15,8 @@ pub fn main(init: std.process.Init) !void {
     var output = std.Io.File.stdout().writerStreaming(init.io, &output_buffer);
     const writer = &output.interface;
     if (std.mem.eql(u8, mode, "--svg")) {
-        _ = try pele.render(allocator, source, writer);
+        var meta = try pele.render(allocator, source, writer);
+        defer meta.deinit();
     } else if (std.mem.eql(u8, mode, "--png") or std.mem.eql(u8, mode, "--png-dark")) {
         const png = try pele.renderPng(allocator, allocator, source, .{ .theme = if (std.mem.endsWith(u8, mode, "-dark")) .dark else .light });
         defer allocator.free(png);
@@ -23,8 +24,9 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, mode, "--json")) {
         var svg = std.Io.Writer.Allocating.init(allocator);
         defer svg.deinit();
-        const meta = try pele.render(allocator, source, &svg.writer);
-        try std.json.Stringify.value(.{ .type = meta.type, .mermaidType = meta.mermaidType, .width = meta.width, .height = meta.height, .links = [_]struct {}{}, .svg = svg.written() }, .{}, writer);
+        var meta = try pele.render(allocator, source, &svg.writer);
+        defer meta.deinit();
+        try std.json.Stringify.value(.{ .type = meta.type, .mermaidType = meta.mermaidType, .width = meta.width, .height = meta.height, .links = meta.links, .svg = svg.written() }, .{}, writer);
         try writer.writeByte('\n');
     } else return error.InvalidArguments;
     try writer.flush();
