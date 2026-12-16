@@ -35,7 +35,10 @@ const Style = struct {
         if (m.stroke > 0) try coords(w, " stroke-width=\"#\"", .{m.stroke});
     }
 };
+const labels = @import("git_railroad_text.zig");
 const Parser = struct {
+    acc: labels.Accessible = .{},
+    leaves: usize = 0,
     a: std.mem.Allocator,
     s: S,
     syntax: Syntax = .ebnf,
@@ -87,7 +90,7 @@ const Parser = struct {
         while (p.s.len > 0) {
             var c = p.s[0];
             p.s = p.s[1..];
-            if (c == q) return buf.items;
+            if (c == q) return labels.decode(p.a, buf.items, false);
             if (c == '\\' and p.syntax != .abnf) {
                 if (p.s.len == 0) return invalid;
                 c = p.s[0];
@@ -104,6 +107,8 @@ const Parser = struct {
         return invalid;
     }
     fn leaf(p: *Parser, kind: Kind, value: S) !Box {
+        p.leaves += 1;
+        if (p.leaves > 16384) return invalid;
         const m = p.m;
         var text = value;
         if (kind == .terminal and value.len > 0 and std.mem.trim(u8, value, " ").len == 0) {
@@ -297,6 +302,7 @@ const Parser = struct {
         const header = try p.name();
         p.syntax = if (std.ascii.eqlIgnoreCase(header, "railroad-beta")) .ir else if (std.ascii.eqlIgnoreCase(header, "railroad-ebnf-beta")) .ebnf else if (std.ascii.eqlIgnoreCase(header, "railroad-abnf-beta")) .abnf else if (std.ascii.eqlIgnoreCase(header, "railroad-peg-beta")) .peg else return invalid;
         while (p.peek() != 0) {
+            if (try p.acc.parse(p.a, &p.s)) continue;
             const id = try p.name();
             if (eq(id, "title")) {
                 const t = p.line();
@@ -497,7 +503,10 @@ pub fn render(temp: std.mem.Allocator, source: S, out: *W) !@import("root.zig").
     }
     width = @ceil(width + 16);
     const height = @ceil(bottom + 8);
-    try svg.begin(out, "railroad", width, height, .{ .radius = p.rounded, .title = title, .heading = rules });
+    var header_buffer: [2048]u8 = undefined;
+    var header = W.fixed(&header_buffer);
+    try svg.begin(&header, "railroad", width, height, .{ .radius = p.rounded, .title = title, .heading = rules });
+    try p.acc.finish(out, header.buffered());
     if (title) {
         try coords(out, "<text class=\"pele-title\" font-weight=\"var(--_tw)\" text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"#\" y=\"25.6\">", .{width / 2});
         try svg.escape(out, p.title);

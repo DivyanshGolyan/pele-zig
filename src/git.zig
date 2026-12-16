@@ -29,13 +29,35 @@ fn eq(a: S, b: S) bool {
 fn trim(s: S) S {
     return std.mem.trim(u8, s, " \t\r");
 }
-fn take(s: *S) !S {
+fn take(allocator: std.mem.Allocator, s: *S) !S {
     const a = s.*;
     if (a.len == 0) return invalid;
     if (a[0] == '"' or a[0] == '\'') {
-        const i = std.mem.findScalarPos(u8, a, 1, a[0]) orelse return invalid;
+        var i: usize = 1;
+        var start: usize = 1;
+        var buf = W.Allocating.init(allocator);
+        while (i < a.len and a[i] != a[0]) : (i += 1) {
+            if (a[i] != '\\') continue;
+            try buf.writer.writeAll(a[start..i]);
+            i += 1;
+            if (i >= a.len) return invalid;
+            try buf.writer.writeByte(switch (a[i]) {
+                't' => '\t',
+                'n' => '\n',
+                'r' => '\r',
+                'f' => 12,
+                'v' => 11,
+                'b' => 8,
+                '0' => 0,
+                else => a[i],
+            });
+            start = i + 1;
+        }
+        if (i >= a.len) return invalid;
         s.* = trim(a[i + 1 ..]);
-        return a[1..i];
+        if (start == 1) return labels.decode(allocator, a[1..i], true);
+        try buf.writer.writeAll(a[start..i]);
+        return labels.decode(allocator, buf.written(), true);
     }
     const end = std.mem.findAny(u8, a, " \t:") orelse a.len;
     if (end == 0) return invalid;
@@ -45,7 +67,9 @@ fn take(s: *S) !S {
 fn less(_: void, a: Lane, b: Lane) bool {
     return a.order < b.order;
 }
+const labels = @import("git_railroad_text.zig");
 const Graph = struct {
+    acc: labels.Accessible = .{},
     lanes: std.ArrayList(Lane) = .empty,
     commits: std.ArrayList(Commit) = .empty,
     palette: [8]S = @splat(""),
@@ -71,15 +95,19 @@ const Graph = struct {
         var current: usize = 0;
         var yaml = false;
         var started = false;
-        var lines = std.mem.tokenizeScalar(u8, source, '\n');
-        while (lines.next()) |raw| {
-            var s = trim(raw);
+        var rest = source;
+        while (rest.len > 0) {
+            rest = std.mem.trimStart(u8, rest, " \t\r\n");
+            if (started and try g.acc.parse(a, &rest)) continue;
+            const end = std.mem.findScalar(u8, rest, '\n') orelse rest.len;
+            var s = trim(rest[0..end]);
+            rest = rest[end..];
             if (s.len == 0 or std.mem.startsWith(u8, s, "%%")) continue;
             if (!started and eq(s, "---")) {
                 yaml = !yaml;
                 continue;
             }
-            const cmd = try take(&s);
+            const cmd = try take(a, &s);
             if (yaml) {
                 if (s.len == 0 or s[0] != ':') return invalid;
                 const val = std.mem.trim(u8, s[1..], " \t'\"");
@@ -96,7 +124,7 @@ const Graph = struct {
                 if (!std.ascii.eqlIgnoreCase(cmd, "gitGraph")) return invalid;
                 started = true;
                 if (s.len > 0 and s[0] != ':') {
-                    const dir = try take(&s);
+                    const dir = try take(a, &s);
                     g.flip = eq(dir, "BT");
                     g.vertical = g.flip or eq(dir, "TB");
                     if (!g.vertical and !eq(dir, "LR")) return invalid;
@@ -111,7 +139,7 @@ const Graph = struct {
             }
             const head = g.lanes.items[current].head;
             if (eq(cmd, "branch")) {
-                const name = try take(&s);
+                const name = try take(a, &s);
                 if (g.branch(name) != null or g.lanes.items.len >= 1024) return invalid;
                 var order: i32 = 0;
                 if (s.len > 0) {
@@ -123,7 +151,7 @@ const Graph = struct {
                 continue;
             }
             if (eq(cmd, "checkout") or eq(cmd, "switch")) {
-                current = g.branch(try take(&s)) orelse return invalid;
+                current = g.branch(try take(a, &s)) orelse return invalid;
                 if (s.len > 0) return invalid;
                 continue;
             }
@@ -132,7 +160,7 @@ const Graph = struct {
             if (!merge and !pick and !eq(cmd, "commit")) return invalid;
             var v = Commit{ .lane = current, .parents = .{ head, null }, .merge = merge, .kind = if (merge) .merge else if (pick) .@"cherry-pick" else .normal };
             if (merge) {
-                const other = g.branch(try take(&s)) orelse return invalid;
+                const other = g.branch(try take(a, &s)) orelse return invalid;
                 v.parents[1] = g.lanes.items[other].head orelse return invalid;
                 if (head == null or head == v.parents[1] or g.commits.items[head.?].lane == other) return invalid;
             }
@@ -141,13 +169,13 @@ const Graph = struct {
             while (s.len > 0) {
                 if (std.mem.startsWith(u8, s, "%%")) break;
                 const quoted = s[0] == '"' or s[0] == '\'';
-                const key = if (quoted) "msg" else try take(&s);
+                const key = if (quoted) "msg" else try take(a, &s);
                 if (!quoted) {
                     if (s.len == 0 or s[0] != ':') return invalid;
                     s = trim(s[1..]);
                 }
                 if (!eq(key, "type") and (s.len == 0 or (s[0] != '"' and s[0] != '\''))) return invalid;
-                const val = try take(&s);
+                const val = try take(a, &s);
                 if (eq(key, "id")) v.id = val else if (eq(key, "msg") and !merge and !pick) v.msg = val else if (eq(key, "parent") and pick) parent = val else if (eq(key, "tag")) {
                     tagged = true;
                     if (val.len > 0) try v.tags.append(a, val);
@@ -279,12 +307,9 @@ fn color(i: usize) S {
 }
 fn text(w: *W, attr: S, s: S, x: f64, y: f64, size: f64) !void {
     try w.print("<text{s}", .{attr});
-    const spaced = std.mem.find(u8, s, "  ") != null or !eq(trim(s), s);
-    if (spaced) try w.writeAll(" text-anchor=\"middle\" xml:space=\"preserve\"><tspan");
-    try coords(w, " x=\"#\" y=\"#\"", .{ x, y + size * 0.35 });
-    try w.writeAll(if (spaced) ">" else " text-anchor=\"middle\">");
+    try coords(w, " x=\"#\" y=\"#\" text-anchor=\"middle\">", .{ x, y + size * 0.35 });
     try svg.escape(w, s);
-    try w.writeAll(if (spaced) "</tspan></text>" else "</text>");
+    try w.writeAll("</text>");
 }
 fn curve(w: *W, g: Graph, mid: f64, a: f64, b: f64, end: f64) !void {
     try w.writeByte('C');
@@ -451,7 +476,7 @@ pub fn render(temp: std.mem.Allocator, source: S, out: *W) !@import("root.zig").
     for (g.palette, 1..) |col, i| if (col.len > 0) {
         try out.print(";--pele-series-{d}:{s}", .{ i, col });
     };
-    try out.writeAll(h.buffered()[split..]);
+    try g.acc.finish(out, h.buffered()[split..]);
     if (th > 0) {
         try coords(out, "<text class=\"pele-title\" font-weight=\"var(--_tw)\" text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"#\" y=\"25.6\">", .{width / 2});
         try svg.escape(out, g.title);
