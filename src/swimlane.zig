@@ -254,7 +254,7 @@ fn parse(a: Allocator, source: Text) !Diagram {
         e.* = .{ .from = link.from, .to = link.to, .minlen = lengths.items[i] };
         if (link.label.len > 0) {
             const w = metrics.width(link.label, 14, 0);
-            if (w > 200) return error.UnsupportedSyntax;
+            if (w > metrics.flowchartWrap()) return error.UnsupportedSyntax;
             e.size = d.axes(w + 12, 25);
             if (e.from != e.to) d.step = 2;
         }
@@ -685,7 +685,7 @@ fn cap(w: f64) f64 {
 }
 fn nodeSize(node: flow.Node) !Size {
     const text = Size{ .w = metrics.width(node.label, 16, 0), .h = 24 };
-    if (text.w > 200) return error.UnsupportedSyntax;
+    if (text.w > metrics.flowchartWrap()) return error.UnsupportedSyntax;
     const w = text.w + 36;
     const h = text.h + 24;
     return switch (localShape(node.shape) orelse return error.UnsupportedSyntax) {
@@ -1092,4 +1092,19 @@ test "swimlane handoff leaves the shape inside the loop reserve" {
     const result = try render(arena.allocator(), "swimlane-beta LR\nsubgraph Alpha\na\nend\nsubgraph Beta\nb\nend\na -->|again| a\na --> b", &out.writer);
     try std.testing.expectEqual(318, result.height);
     try std.testing.expect(mem.find(u8, out.written(), "M96,135L96,242C96,254.4 103.6,262 116,262L129,262") != null);
+}
+
+test "swimlane mono preview admits node and edge labels within the host wrap width" {
+    const a = std.testing.allocator;
+    const source =
+        \\swimlane-beta LR
+        \\subgraph Support
+        \\  classify{Can support solve it?}
+        \\  respond[Respond to customer]
+        \\end
+        \\classify -->|Send message to customer| respond
+    ;
+    const bytes = try @import("root.zig").renderPng(a, a, source, .{ .monospace = true });
+    defer a.free(bytes);
+    try std.testing.expect(std.mem.startsWith(u8, bytes, "\x89PNG\r\n\x1a\n"));
 }
