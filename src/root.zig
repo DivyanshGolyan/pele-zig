@@ -159,6 +159,7 @@ pub fn renderPng(scratch: std.mem.Allocator, output: std.mem.Allocator, source: 
     const temp = arena.allocator();
     const graph = try parseFlowchart(temp, source);
     if (graph.styled) return error.UnsupportedSyntax;
+    for (graph.nodes) |node| if (node.cluster) return error.UnsupportedShape;
     const layout = try layoutFlowchart(temp, graph);
     return raster.render(output, layout, options);
 }

@@ -44,3 +44,9 @@ Measured again on the same host with Zig 0.17.1 ReleaseFast. Compared the encode
 | Largest successful corpus render | 887,268 | 348,393 |
 
 Each median equaled its minimum and maximum. Removing a 541,024-byte fixed compression allocation on the largest success accounts for most of that change. The current probe reports peak live requests, splitting out the final PNG length for comparison. The remainder includes unused output capacity, temporary growth and any overlap. These totals exclude the stack, RSS, terminal memory and transport. The comparison does not establish a speedup.
+
+## SVG scratch across the reference corpus
+
+After building the probe above, run `python3 tests/graph.py` with Python 3.10 or later. Each row gives the fixture name, input bytes, peak simultaneous bytes requested from the scratch allocator and serialized SVG length. A discarding writer counts output without retaining the SVG. The runner fixes the Gantt clock to match the differential suite, releases returned metadata and checks that no requested bytes remain live before processing the next input. Any failed conversion stops the run. Use the differential suite to check output correctness separately.
+
+This measures requested allocations including arena capacity and retained links. It excludes input, stack, allocator overhead, the writer and all raster work. A peak below a threshold does not guarantee that a fixed buffer of that size will suffice, since alignment, fragmentation and resize behavior can differ.

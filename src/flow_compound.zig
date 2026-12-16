@@ -423,7 +423,9 @@ pub fn layout(a: Allocator, input: f.Graph) !f.Layout {
     @memset(w.boxes, .{ .x = 0, .y = 0, .width = 0, .height = 0 });
     var root = Level{ .parent = null, .dir = g.direction };
     const bounds = try w.build(&root);
-    w.shift(&root, 0, 0);
+    const title_height: f64 = if (g.title.len == 0) 0 else 36;
+    const width = @max(bounds.w, @import("metrics.zig").width(g.title, 16, 1));
+    w.shift(&root, (width - bounds.w) / 2, title_height);
     const routes = try a.alloc([]const Point, g.edges.len);
     const labels = try a.alloc(Point, g.edges.len);
     const vertical = try a.alloc(bool, g.edges.len);
@@ -469,7 +471,7 @@ pub fn layout(a: Allocator, input: f.Graph) !f.Layout {
         };
         routes[i] = path.items;
     }
-    return .{ .graph = g, .boxes = w.boxes, .routes = routes, .labels = labels, .vertical = vertical, .width = @ceil(bounds.w + 16), .height = @ceil(bounds.h + 16) };
+    return .{ .graph = g, .boxes = w.boxes, .routes = routes, .labels = labels, .vertical = vertical, .width = @ceil(width + 16), .height = @ceil(bounds.h + title_height + 16) };
 }
 
 const Neighbour = struct {

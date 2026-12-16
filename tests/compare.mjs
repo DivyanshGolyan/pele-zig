@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { parseArgs, isDeepStrictEqual } from 'node:util';
 
 const { values, positionals } = parseArgs({
-  options: { smoke: { type: 'boolean' }, bin: { type: 'string' } },
+  options: { extra: { type: 'boolean' }, smoke: { type: 'boolean' }, bin: { type: 'string' } },
   allowPositionals: true,
 });
 if (!values.smoke && positionals.length) throw new Error('Selections require --smoke');
@@ -35,9 +35,26 @@ const selected = new Set(positionals);
 for (const id of selected) {
   if (!cases.some(test => test.id === id)) throw new Error(`Unknown case ${id}`);
 }
-const tests = values.smoke
-  ? cases.filter(({ id }) => selected.size ? selected.has(id) : id.endsWith(':0'))
-  : cases;
+if (values.extra && values.smoke) throw new Error('Choose one suite');
+const supplemental = [
+  '---\ntitle: A longer title for grouped diagrams\n---\nflowchart LR\nsubgraph One\nA-->B\nend',
+  'graph TD\nLoad:::work -->|ready| End\nclassDef work fill:#ffe,stroke:red\nstyle Load fill:#111,stroke-width:3px\nlinkStyle 0 stroke:green,color:navy',
+  'flowchart TD\nA[Open] --> B[Close]\nclick B href "https://example.org/path"',
+  'pie title Capacity\n"Available": 71\n"In use": 29',
+  'sequenceDiagram\nUser->>Service: Fetch\nService-->>User: Result',
+  'gantt\ndateFormat YYYY-MM-DD\nExample :2025-12-31, 3d',
+];
+let tests = cases;
+let suite = 'full';
+if (values.extra) {
+  suite = 'additional';
+  tests = supplemental.map((source, i) => ({
+    family: 'extra', id: `extra:${i}`, source, expected: render(source),
+  }));
+} else if (values.smoke) {
+  suite = 'smoke';
+  tests = cases.filter(({ id }) => selected.size ? selected.has(id) : id.endsWith(':0'));
+}
 
 function compare({ source, expected }) {
   const result = spawnSync(bin, [], { input: source, timeout: 10000, maxBuffer: 16 * 1024 * 1024 });
@@ -69,5 +86,5 @@ for (const test of tests) {
   }
 }
 for (const [family, { total, failed }] of report) console.log(`${family}: ${failed}/${total} failed`);
-console.log(`${values.smoke ? 'smoke' : 'full'}: ${failures}/${tests.length} failed`);
+console.log(`${suite}: ${failures}/${tests.length} failed`);
 process.exitCode = failures ? 1 : 0;

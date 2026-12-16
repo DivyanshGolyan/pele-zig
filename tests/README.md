@@ -6,11 +6,12 @@ Run from the repository root with Node 20+ and a built native executable.
 npm ci
 npm test
 npm run smoke
+npm test -- --extra
 npm run smoke -- flowchart:0 pie:1
 npm test -- --bin ./path/to/pele
 ```
 
-Full mode checks 522 cases. Smoke mode checks the first case in each of 33 families or exactly the supplied zero-based `family:index` IDs. Both modes verify the entire reference digest first. Unknown IDs stop the run. Each failed case counts once, including unsupported diagrams. Any failure makes the command exit nonzero.
+Full mode checks 522 cases. Smoke mode checks the first case in each of 33 families or exactly the supplied zero-based `family:index` IDs. The extra suite checks six new sources including a titled subgraph, link metadata and a clock-dependent Gantt chart. All modes verify the entire reference digest first. Unknown IDs stop the run. Each failed case counts once, including unsupported diagrams. Any failure makes the command exit nonzero.
 
 Each process receives one unchanged UTF-8 source on stdin through EOF. On success it must write one JSON object to stdout. The runner compares `type`, `mermaidType`, `width`, `height`, `links` and `svg` exactly, including SVG whitespace and link order. Extra fields fail. The child inherits `TZ=UTC` and `SOURCE_DATE_EPOCH=1767225600`. Native code that reads the clock must honor that epoch to match the reference `Date.now()` of 2026-01-01 00:00 UTC.
 

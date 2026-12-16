@@ -72,6 +72,15 @@ pub fn main(init: std.process.Init) !void {
         var m: Meter = .{};
         var graph: Channel = .{ .base = a, .meter = &m, .image = false };
         var image: Channel = .{ .base = a, .meter = &m, .image = true };
+        if (record[0] == 'S') {
+            var buffer: [4096]u8 = undefined;
+            var sink = std.Io.Writer.Discarding.init(&buffer);
+            var meta = try pele.renderWithOptions(graph.allocator(), source, &sink.writer, .{ .now_ms = 1767225600000 });
+            meta.deinit();
+            if (m.live.total() != 0) return error.Leak;
+            try w.print("{d} {d}\n", .{ m.peak.graph, sink.fullCount() });
+            continue;
+        }
         const png = pele.renderPng(graph.allocator(), image.allocator(), source, .{}) catch |err| {
             if (m.live.total() != 0) return error.Leak;
             try w.print("{s} {d} {d} 0\n", .{ @errorName(err), m.peak.graph, m.peak.image });
