@@ -1,0 +1,103 @@
+const std = @import("std");
+const pele = @import("pele");
+const Allocator = std.mem.Allocator;
+const Alignment = std.mem.Alignment;
+
+const Bytes = struct {
+    graph: usize = 0,
+    image: usize = 0,
+    fn total(b: Bytes) usize {
+        return b.graph + b.image;
+    }
+};
+
+const Meter = struct {
+    live: Bytes = .{},
+    peak: Bytes = .{},
+    last_image: ?[*]u8 = null,
+    at_peak: ?[*]u8 = null,
+};
+
+const Channel = struct {
+    base: Allocator,
+    meter: *Meter,
+    image: bool,
+
+    fn allocator(c: *Channel) Allocator {
+        return .{ .ptr = c, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+    fn update(c: *Channel, old: usize, new: usize, ptr: [*]u8) void {
+        const m = c.meter;
+        const live = if (c.image) &m.live.image else &m.live.graph;
+        live.* = live.* - old + new;
+        if (c.image and new != 0) m.last_image = ptr;
+        if (m.live.total() > m.peak.total()) {
+            m.peak = m.live;
+            m.at_peak = m.last_image;
+        }
+    }
+    fn alloc(ctx: *anyopaque, len: usize, a: Alignment, ra: usize) ?[*]u8 {
+        const c: *Channel = @ptrCast(@alignCast(ctx));
+        const ptr = c.base.rawAlloc(len, a, ra) orelse return null;
+        c.update(0, len, ptr);
+        return ptr;
+    }
+    fn resize(ctx: *anyopaque, buf: []u8, a: Alignment, len: usize, ra: usize) bool {
+        const c: *Channel = @ptrCast(@alignCast(ctx));
+        if (!c.base.rawResize(buf, a, len, ra)) return false;
+        c.update(buf.len, len, buf.ptr);
+        return true;
+    }
+    fn remap(ctx: *anyopaque, buf: []u8, a: Alignment, len: usize, ra: usize) ?[*]u8 {
+        const c: *Channel = @ptrCast(@alignCast(ctx));
+        const ptr = c.base.rawRemap(buf, a, len, ra) orelse return null;
+        c.update(buf.len, len, ptr);
+        return ptr;
+    }
+    fn free(ctx: *anyopaque, buf: []u8, a: Alignment, ra: usize) void {
+        const c: *Channel = @ptrCast(@alignCast(ctx));
+        c.base.rawFree(buf, a, ra);
+        c.update(buf.len, 0, buf.ptr);
+    }
+};
+
+pub fn main(init: std.process.Init) !void {
+    const a = init.gpa;
+    var input_buf: [4096]u8 = undefined;
+    var input = std.Io.File.stdin().readerStreaming(init.io, &input_buf);
+    const bytes = try input.interface.allocRemaining(a, .limited(16 * 1024 * 1024));
+    defer a.free(bytes);
+    var output_buf: [4096]u8 = undefined;
+    var output = std.Io.File.stdout().writerStreaming(init.io, &output_buf);
+    const w = &output.interface;
+    var cases = std.mem.tokenizeScalar(u8, bytes, 0);
+    while (cases.next()) |record| {
+        const source = record[1..];
+        var m: Meter = .{};
+        var graph: Channel = .{ .base = a, .meter = &m, .image = false };
+        var image: Channel = .{ .base = a, .meter = &m, .image = true };
+        const png = pele.renderPng(graph.allocator(), image.allocator(), source, .{}) catch |err| {
+            if (m.live.total() != 0) return error.Leak;
+            try w.print("{s} {d} {d} 0\n", .{ @errorName(err), m.peak.graph, m.peak.image });
+            continue;
+        };
+        // raster.png allocates its exact-size result last, before freeing any buffers.
+        if (m.live.graph != 0 or m.live.image != png.len or m.at_peak != png.ptr or m.last_image != png.ptr or m.peak.image < png.len) return error.UnexpectedAllocationOrder;
+        try w.print("ok {d} {d} {d}", .{ m.peak.graph, m.peak.image - png.len, png.len });
+        if (record[0] == 'T') {
+            for (0..36) |i| {
+                const start = std.Io.Timestamp.now(init.io, .awake);
+                const actual = try pele.renderPng(a, a, source, .{});
+                const end = std.Io.Timestamp.now(init.io, .awake);
+                defer a.free(actual);
+                if (!std.mem.eql(u8, png, actual)) return error.OutputMismatch;
+                if (i >= 5) try w.print(" {d}", .{start.durationTo(end).toNanoseconds()});
+            }
+        }
+        try w.writeByte('\n');
+        try w.writeAll(png);
+        image.allocator().free(png);
+        if (m.live.total() != 0) return error.Leak;
+    }
+    try w.flush();
+}

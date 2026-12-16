@@ -1,0 +1,84 @@
+"""Run from the repo root after building .zig-cache/bench (see bench.md)."""
+import collections
+import io
+import json
+import pathlib
+import statistics
+import struct
+import subprocess
+import zlib
+
+
+def check_png(data):
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError('PNG signature')
+    pos = 8
+    chunks = {}
+    while pos < len(data):
+        size, kind = struct.unpack_from('>I4s', data, pos)
+        end = pos + 8 + size
+        if zlib.crc32(data[pos + 4:end]) != struct.unpack_from('>I', data, end)[0]:
+            raise ValueError('PNG checksum')
+        chunks[kind] = data[pos + 8:end]
+        pos = end + 4
+    width, height, depth, color, compression, filters, interlace = struct.unpack('>IIBBBBB', chunks[b'IHDR'])
+    if (depth, color, compression, filters, interlace) != (8, 3, 0, 0, 0) or chunks[b'IEND']:
+        raise ValueError('Unexpected PNG format')
+    pixels = zlib.decompress(chunks[b'IDAT'])
+    if len(pixels) != (width + 1) * height or any(pixels[::width + 1]):
+        raise ValueError('Unexpected scanlines')
+    if not 0 < max(pixels) < len(chunks[b'PLTE']) // 3:
+        raise ValueError('Blank or invalid indexed image')
+    return f'{width}x{height}'
+
+
+def run(cases, timed=False):
+    records = bytearray()
+    for source in cases.values():
+        if '\0' in source:
+            raise ValueError('Embedded record separator')
+        records.extend(('T' if timed else 'M').encode() + source.encode() + b'\0')
+    stream = io.BytesIO(subprocess.check_output(['.zig-cache/bench'], input=records))
+    for name in cases:
+        status, *numbers = stream.readline().decode().split()
+        graph, raster, output, *samples = map(int, numbers)
+        if status == 'OutOfMemory' or (timed and len(samples) != 31):
+            raise RuntimeError((name, status))
+        dimensions = check_png(stream.read(output)) if status == 'ok' else '-'
+        yield name, status, graph + raster + output, graph, raster, output, dimensions, samples
+    if stream.read():
+        raise ValueError('Extra records')
+
+
+examples = {'chain': 'flowchart LR\nLoad --> Check --> Save',
+            'branch': 'flowchart TD\nStart --> Check\nCheck --> Accept\nCheck --> Reject'}
+print('name status total graph raster output dimensions min median p95 max (ns)')
+pooled = collections.defaultdict(list)
+for i in range(6):
+    for *row, samples in run(dict(reversed(list(examples.items()))) if i % 2 else examples, timed=True):
+        pooled[row[0]].extend(samples)
+        print(*row, min(samples), statistics.median(samples), sorted(samples)[29], max(samples))
+
+for name, samples in pooled.items():
+    print(name, len(samples), 'samples, median and p95 (ns)', statistics.median(samples), sorted(samples)[(95 * len(samples) - 1) // 100])
+
+stress = 'flowchart LR\n' + '\n'.join(f'N{i} --> N{i+1}' for i in range(200))
+print(*next(run({'stress': stress}))[:-1])
+fixtures = {}
+for path in sorted(pathlib.Path('tests/corpus').glob('*-docs.json')):
+    family = path.name.removesuffix('-docs.json')
+    for i, source in enumerate(json.loads(path.read_text(encoding='utf8'))):
+        fixtures[f'{family}:{i}'] = source
+if len(fixtures) != 522:
+    raise ValueError('Expected 522 fixtures')
+counts = collections.Counter()
+peaks = {}
+for name, status, total, *rest in run(fixtures):
+    counts[status] += 1
+    key = name.split(':')[0], 'ok' if status == 'ok' else 'fallback'
+    count, peak = peaks.get(key, (0, (-1,)))
+    peaks[key] = count + 1, max(peak, (total, name, status, *rest[:-1]))
+print(counts)
+print('family result count total id status graph raster output dimensions')
+for key, (count, peak) in sorted(peaks.items()):
+    print(*key, count, *peak)
