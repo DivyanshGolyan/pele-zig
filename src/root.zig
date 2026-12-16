@@ -73,6 +73,15 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     if (std.mem.eql(u8, kind, "journey")) return @import("journey.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "mindmap")) return @import("mindmap.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "radar-beta")) return @import("radar.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "ishikawa")) return @import("ishikawa.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "ishikawa-beta")) return @import("ishikawa.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "treemap")) return @import("treemap.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "treemap-beta")) return @import("treemap.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "quadrantChart")) return @import("quadrant.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "sankey")) return @import("sankey.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "sankey-beta")) return @import("sankey.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "kanban")) return @import("kanban.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "gitGraph")) return @import("git.zig").render(temp, body, out);
     var words = std.mem.tokenizeAny(u8, body, " \n\r\t;");
     const name = words.next() orelse return error.InvalidDiagram;
     if (std.mem.eql(u8, name, "info")) {

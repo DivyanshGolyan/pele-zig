@@ -69,7 +69,7 @@ const Model = struct {
     points: std.ArrayList(Point) = .empty,
     fn parse(a: A, in: *c.Input) !Model {
         var m: Model = .{};
-        while (in.next()) |raw| {
+        while (try in.next()) |raw| {
             var s = raw;
             if (c.take(&s, "quadrant-")) {
                 if (s.len < 2 or s[0] < '1' or s[0] > '4') return bad;
