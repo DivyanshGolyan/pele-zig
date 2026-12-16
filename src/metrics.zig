@@ -26,8 +26,41 @@ const bold = [95]u16{
     500, 389, 280, 389, 584,
 };
 
-/// Pele Style flags: bold 1, italic 2, mono 4, sub 8, sup 16, underline 32.
+/// Synchronous measurement in SVG units. Context must outlive the render.
+/// Text is borrowed for one call. Size is unscaled, including for sub/sup.
+/// Style bits: bold 1, italic 2, mono 4, sub 8, sup 16, underline 32.
+/// Negative or non-finite results request the built-in estimate.
+pub const TextMeasurer = struct {
+    context: ?*anyopaque = null,
+    width: *const fn (?*anyopaque, []const u8, f64, u8) f64,
+};
+
+threadlocal var active: ?TextMeasurer = null;
+
+pub const Scope = struct {
+    previous: ?TextMeasurer,
+
+    pub fn restore(self: Scope) void {
+        active = self.previous;
+    }
+};
+
+/// Defer scope.restore() on this thread. Null masks any outer measurer.
+pub fn useMeasurer(measurer: ?TextMeasurer) Scope {
+    const previous = active;
+    active = measurer;
+    return .{ .previous = previous };
+}
+
 pub fn width(text: []const u8, size: f64, style: u8) f64 {
+    if (active) |m| {
+        const measured = m.width(m.context, text, size, style);
+        if (std.math.isFinite(measured) and measured >= 0) return measured;
+    }
+    return defaultWidth(text, size, style);
+}
+
+pub fn defaultWidth(text: []const u8, size: f64, style: u8) f64 {
     const table = if (style & 1 != 0) &bold else &regular;
     const mono = style & 4 != 0;
     const effective = if (style & (8 | 16) != 0) size / 1.2 else size;
@@ -64,4 +97,46 @@ test "Pele wide, supplementary and zero width characters" {
     try std.testing.expectEqual(40.896, width(text, 16, 0));
     try std.testing.expectEqual(48.0, width(text, 16, 4));
     try std.testing.expectEqual(34.08, width(text, 16, 16));
+}
+
+test "host receives raw span and can decline measurement" {
+    const Host = struct {
+        fn measure(context: ?*anyopaque, text: []const u8, size: f64, style: u8) f64 {
+            const result: *f64 = @ptrCast(@alignCast(context.?));
+            if (std.mem.eql(u8, text, "界") and size == 12 and style == 9) return result.*;
+            return -1;
+        }
+    };
+    var result: f64 = 43.5;
+    const scope = useMeasurer(.{ .context = &result, .width = Host.measure });
+    defer scope.restore();
+    try std.testing.expectEqual(43.5, width("界", 12, 9));
+    result = 0;
+    try std.testing.expectEqual(0.0, width("界", 12, 9));
+    for ([_]f64{ -1, std.math.nan(f64), std.math.inf(f64) }) |invalid| {
+        result = invalid;
+        try std.testing.expectEqual(10.0, width("界", 12, 9));
+    }
+}
+
+test "nested default scope restores host after error and replays identically" {
+    const Host = struct {
+        fn measure(_: ?*anyopaque, _: []const u8, _: f64, _: u8) f64 {
+            nested() catch return 77;
+            return 0;
+        }
+
+        fn nested() !void {
+            const scope = useMeasurer(null);
+            defer scope.restore();
+            if (width("Hello", 16, 0) == 36.448) return error.Interrupted;
+        }
+    };
+    {
+        const scope = useMeasurer(.{ .width = Host.measure });
+        defer scope.restore();
+        try std.testing.expectEqual(77.0, width("Hello", 16, 0));
+        try std.testing.expectEqual(77.0, width("Hello", 16, 0));
+    }
+    try std.testing.expectEqual(36.448, width("Hello", 16, 0));
 }
