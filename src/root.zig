@@ -73,6 +73,7 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     const first = try header(body);
     var tokens = std.mem.tokenizeAny(u8, first, " \t;:");
     const kind = tokens.next() orelse return error.InvalidDiagram;
+    if (std.mem.eql(u8, kind, "usecase-beta")) return @import("usecase.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "treeView-beta")) return @import("treeview.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "pie")) return @import("pie.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "timeline")) return @import("timeline.zig").render(temp, body, out);
