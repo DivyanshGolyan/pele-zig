@@ -253,7 +253,7 @@ pub fn layout(allocator: Allocator, graph: f.Graph) !f.Layout {
     }
     const breadth = high - low;
     const inner = if (sideways) length else breadth;
-    const width = @max(inner, metrics.width(graph.title, 16, 1));
+    const width = @max(inner, if (graph.title.len == 0) 0 else metrics.width(graph.title, 16, 1));
     const shift_y: f64 = if (graph.title.len == 0) 0 else 36;
     if (shift_y > 0) {
         const dx = (width - inner) / 2;

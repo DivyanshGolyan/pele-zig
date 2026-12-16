@@ -51,7 +51,7 @@ const Lines = struct {
         const end = std.mem.findScalar(u8, rest, '\n') orelse rest.len;
         const s = std.mem.trim(u8, rest[0..end], " \t\r");
         self.rest = if (end < rest.len) rest[end + 1 ..] else null;
-        if (self.rich) return s;
+        if (self.rich or std.mem.findScalar(u8, s, ' ') == null) return s;
         var words = std.mem.tokenizeScalar(u8, s, ' ');
         var width: f64 = 0;
         var last: usize = 0;

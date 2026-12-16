@@ -48,6 +48,7 @@ const Edge = struct {
     loop: usize = 0,
 };
 const Graph = struct {
+    edge_limit: usize = 1024,
     temp: Allocator,
     nodes: std.ArrayList(Node) = .empty,
     edges: std.ArrayList(Edge) = .empty,
@@ -223,7 +224,7 @@ const Graph = struct {
                 }
                 const targets = try g.operands(&s, parent, global, .task);
                 const count = sources.len * targets.len;
-                if (g.edges.items.len + count > 1024) return unsupported;
+                if (g.edges.items.len + count > g.edge_limit) return error.LimitExceeded;
                 labelBytes += count * label.len;
                 if (labelBytes > 262144) return unsupported;
                 for (sources) |from| for (targets) |to| {
@@ -761,7 +762,10 @@ fn drawLabel(out: *Writer, e: Edge) !void {
     try out.writeAll("</text></g>");
 }
 pub fn render(temp: Allocator, source: Text, out: *Writer) !@import("root.zig").Metadata {
-    var g: Graph = .{ .temp = temp };
+    return renderWithLimit(temp, source, out, 1024);
+}
+pub fn renderWithLimit(temp: Allocator, source: Text, out: *Writer, limit: usize) !@import("root.zig").Metadata {
+    var g: Graph = .{ .temp = temp, .edge_limit = @min(1024, limit) };
     try g.parse(source);
     try level(g, 0);
     const root = g.nodes.items[0];
@@ -884,7 +888,9 @@ test "agentflow rejects incomplete blocks, labels and excess expansion" {
     const repeated: [33]Text = @splat("a");
     const many = try std.mem.join(arena.allocator(), " & ", &repeated);
     const expansion = try std.mem.concat(arena.allocator(), u8, &.{ many, " --> ", many });
-    const inputs = [_]Text{ "end", "flow a\nfoo", "flow x\nflow x\nend\nend", "a[\"unclosed]", "a@{shape: tool", "a -->", expansion };
+    const inputs = [_]Text{ "end", "flow a\nfoo", "flow x\nflow x\nend\nend", "a[\"unclosed]", "a@{shape: tool", "a -->" };
+    const expanded = try std.mem.concat(arena.allocator(), u8, &.{ "agentflow-beta TB\n", expansion });
+    try std.testing.expectError(error.LimitExceeded, render(arena.allocator(), expanded, &out));
     for (inputs) |body| {
         const source = try std.mem.concat(arena.allocator(), u8, &.{ "agentflow-beta TB\n", body });
         try std.testing.expectError(error.UnsupportedSyntax, render(arena.allocator(), source, &out));

@@ -28,7 +28,11 @@ const shapes = [_]ShapeSyntax{
 
 /// The arena owns the graph arrays. IDs and unescaped labels borrow the source.
 pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
-    var p: Parser = .{ .allocator = allocator, .rest = source };
+    return parseWithLimit(allocator, source, max_edges);
+}
+
+pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize) !flow.Graph {
+    var p: Parser = .{ .allocator = allocator, .rest = source, .edge_limit = @min(max_edges, edge_limit) };
     p.skipLines();
     var title: Text = "";
     if (p.eat("---")) {
@@ -62,6 +66,7 @@ pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
 const Parser = struct {
     allocator: mem.Allocator,
     rest: Text,
+    edge_limit: usize = max_edges,
     sheet: @import("flow_style.zig").Sheet = .{},
     ids: std.StringHashMapUnmanaged(usize) = .empty,
     nodes: std.ArrayList(flow.Node) = .empty,
@@ -169,7 +174,7 @@ const Parser = struct {
             const link = try p.edge();
             slot ^= 1;
             const to = try p.group(&buffers[slot]);
-            if (from.len > (max_edges - p.edges.items.len) / to.len) return error.LimitExceeded;
+            if (from.len > (p.edge_limit - p.edges.items.len) / to.len) return error.LimitExceeded;
             try p.edges.ensureUnusedCapacity(p.allocator, from.len * to.len);
             for (from) |a| {
                 for (to) |b| p.edges.appendAssumeCapacity(.{ .from = a, .to = b, .minlen = link.minlen, .label = link.label, .id = link.id, .stroke = link.stroke, .start = link.start, .end = link.end });

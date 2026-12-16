@@ -1337,7 +1337,7 @@ fn begin(o: *Writer, m: *Model, w: f64, h: f64, style: svg.Style) !void {
     try svg.begin(&head, "usecase", w, h, style);
     const prefix = head.buffered()[0 .. head.end - 1];
     const responsive = "max-width:100%;height:auto;";
-    if (m.responsive) try o.writeAll(prefix) else {
+    if (svg.presentation.responsive != null or m.responsive) try o.writeAll(prefix) else {
         const start = find(prefix, responsive) orelse return bad;
         try o.writeAll(prefix[0..start]);
         try o.writeAll(prefix[start + responsive.len ..]);

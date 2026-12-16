@@ -2,6 +2,29 @@ const std = @import("std");
 const Writer = std.Io.Writer;
 const number = @import("number.zig");
 
+pub threadlocal var presentation: struct {
+    responsive: ?bool = null,
+    family: ?[]const u8 = null,
+    mono: ?[]const u8 = null,
+} = .{};
+
+fn family(raw: ?[]const u8, fallback: []const u8) []const u8 {
+    const list = raw orelse return fallback;
+    if (!std.unicode.utf8ValidateSlice(list)) return fallback;
+    var parts = std.mem.splitScalar(u8, list, ',');
+    while (parts.next()) |item| {
+        const name = std.mem.trim(u8, item, &std.ascii.whitespace);
+        if (name.len == 0) return fallback;
+        if (name[0] == '\'' or name[0] == '"') {
+            if (name.len < 2 or name[name.len - 1] != name[0] or std.mem.findAny(u8, name[1 .. name.len - 1], "\"'\\\n\r<>{}();:@") != null) return fallback;
+        } else {
+            if (name[0] == '.') return fallback;
+            for (name) |c| if (c < 128 and !std.ascii.isAlphanumeric(c) and c != '_' and c != '-' and c != '.' and c != ' ') return fallback;
+        }
+    }
+    return list;
+}
+
 pub const Style = struct {
     radius: bool = false,
     title: bool = false,
@@ -12,15 +35,20 @@ pub const Style = struct {
 pub fn begin(out: *Writer, kind: []const u8, width: f64, height: f64, style: Style) !void {
     try out.print("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"pele pele-{s}\"", .{kind});
     try coords(out, " viewBox=\"0 0 # #\" width=\"#\" height=\"#\"", .{ width, height, width, height });
-    try out.writeAll(" style=\"max-width:100%;height:auto;" ++
-        "--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);" ++
+    try out.writeAll(" style=\"");
+    if (presentation.responsive orelse true) try out.writeAll("max-width:100%;height:auto;");
+    try out.writeAll("--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);" ++
         "--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);" ++
         "--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg)");
     if (style.radius) try out.writeAll(";--_r:var(--pele-radius,4px)");
     if (style.title) try out.writeAll(";--_tw:var(--pele-title-weight,bold)");
     if (style.heading) try out.writeAll(";--_hw:var(--pele-heading-weight,bold)");
     if (style.bold) try out.writeAll(";--_w:var(--pele-bold-weight,bold)");
-    try out.writeAll(";--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)\" fill=\"var(--_fg)\" role=\"graphics-document document\" aria-roledescription=\"");
+    try out.writeAll(";--_fm:var(--pele-font-mono,");
+    try escape(out, family(presentation.mono, "monospace"));
+    try out.writeAll(");font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,");
+    try escape(out, family(presentation.family, "sans-serif"));
+    try out.writeAll(")\" fill=\"var(--_fg)\" role=\"graphics-document document\" aria-roledescription=\"");
     try out.writeAll(kind);
     try out.writeAll("\">");
 }

@@ -424,7 +424,7 @@ pub fn layout(a: Allocator, input: f.Graph) !f.Layout {
     var root = Level{ .parent = null, .dir = g.direction };
     const bounds = try w.build(&root);
     const title_height: f64 = if (g.title.len == 0) 0 else 36;
-    const width = @max(bounds.w, @import("metrics.zig").width(g.title, 16, 1));
+    const width = @max(bounds.w, if (g.title.len == 0) 0 else @import("metrics.zig").width(g.title, 16, 1));
     w.shift(&root, (width - bounds.w) / 2, title_height);
     const routes = try a.alloc([]const Point, g.edges.len);
     const labels = try a.alloc(Point, g.edges.len);

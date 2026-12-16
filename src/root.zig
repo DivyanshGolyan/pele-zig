@@ -1,6 +1,13 @@
 const std = @import("std");
 const svg = @import("svg.zig");
 const metrics = @import("metrics.zig");
+const detection = @import("detect.zig");
+pub const Detected = detection.Detected;
+pub const detectDiagram = detection.detectDiagram;
+pub const detectSource = detection.detectSource;
+pub const detectType = detection.detectType;
+pub const supports = detection.supports;
+pub const registered = detection.registered;
 pub const reference_version = "1.13.0";
 pub const flowchart = @import("flowchart.zig");
 pub const parseFlowchart = @import("parser.zig").parse;
@@ -47,15 +54,39 @@ pub fn render(scratch: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     return renderWithOptions(scratch, source, out, .{});
 }
 
+const OutputLimit = @import("output_limit.zig");
+pub const TextMeasurer = metrics.TextMeasurer;
 pub const Options = struct {
+    measurer: ?TextMeasurer = null,
+    responsive: ?bool = null,
+    font_family: ?[]const u8 = null,
+    font_family_mono: ?[]const u8 = null,
+    limit: usize = 50000,
+    output_limit: usize = 4000000,
+    max_edges: usize = 5000,
     now_ms: ?i64 = null,
 };
 
 pub fn renderWithOptions(scratch: std.mem.Allocator, source: []const u8, out: *std.Io.Writer, options: Options) !Metadata {
     if (!std.unicode.utf8ValidateSlice(source)) return error.InvalidDiagram;
+    if (source.len > options.limit and OutputLimit.units(source) > options.limit) return error.LimitExceeded;
+    const measurement = metrics.useMeasurer(options.measurer);
+    defer measurement.restore();
+    const previous = svg.presentation;
+    svg.presentation = .{ .responsive = options.responsive, .family = options.font_family, .mono = options.font_family_mono };
+    defer svg.presentation = previous;
+    var buffer: [2048]u8 = undefined;
+    var bounded = OutputLimit.init(out, &buffer, options.output_limit);
     var arena = std.heap.ArenaAllocator.init(scratch);
     defer arena.deinit();
-    var result = try renderInArena(arena.allocator(), source, out, options);
+    var result = renderInArena(arena.allocator(), source, &bounded.writer, options) catch |err| {
+        if (bounded.exceeded) return error.LimitExceeded;
+        return err;
+    };
+    bounded.writer.flush() catch |err| {
+        if (bounded.exceeded) return error.LimitExceeded;
+        return err;
+    };
     if (result.links.len > 0) {
         var retained = std.heap.ArenaAllocator.init(scratch);
         errdefer retained.deinit();
@@ -104,7 +135,7 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     if (std.mem.eql(u8, kind, "classDiagram") or std.mem.eql(u8, kind, "classDiagram-v2")) return @import("class.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "eventmodeling")) return @import("eventmodeling.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "wardley-beta")) return @import("wardley.zig").render(temp, body, out);
-    if (std.mem.eql(u8, kind, "agentflow-beta")) return @import("agentflow.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "agentflow-beta")) return @import("agentflow.zig").renderWithLimit(temp, body, out, options.max_edges);
     if (std.mem.eql(u8, kind, "architecture-beta")) return @import("architecture.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "swimlane-beta")) return @import("swimlane.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "block") or std.mem.eql(u8, kind, "block-beta")) return @import("block.zig").render(temp, body, out);
@@ -123,7 +154,7 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
         return .{ .type = "info", .mermaidType = "info", .width = width, .height = 40 };
     }
     if (!std.mem.eql(u8, kind, "flowchart") and !std.mem.eql(u8, kind, "graph")) return error.UnsupportedDiagram;
-    const graph = try parseFlowchart(temp, body);
+    const graph = try @import("parser.zig").parseWithLimit(temp, body, options.max_edges);
     const layout = try layoutFlowchart(temp, graph);
     try writeFlowchart(out, layout);
     return .{ .type = "flowchart", .mermaidType = "flowchart-v2", .links = try @import("flow_links.zig").collect(temp, graph.nodes), .width = layout.width, .height = layout.height };
@@ -194,4 +225,57 @@ test "source title and escaped content are independent of terminal preview suppo
     const png = try renderPng(std.testing.allocator, std.testing.allocator, source, .{});
     defer std.testing.allocator.free(png);
     try std.testing.expectEqualStrings("\x89PNG", png[0..4]);
+}
+
+test "Pele source and output limits count UTF-16 units and distinguish writer failures" {
+    const a = std.testing.allocator;
+    const source = "flowchart LR\nA[🚀]";
+    var storage: [4096]u8 = undefined;
+    var out = std.Io.Writer.fixed(&storage);
+    const limit = source.len - 2;
+    try std.testing.expectError(error.LimitExceeded, renderWithOptions(a, source, &out, .{ .limit = limit - 1 }));
+    var metadata = try renderWithOptions(a, source, &out, .{ .limit = limit });
+    defer metadata.deinit();
+    const output_limit = out.end - 2;
+    out.end = 0;
+    try std.testing.expectError(error.LimitExceeded, renderWithOptions(a, source, &out, .{ .output_limit = output_limit - 1 }));
+    out.end = 0;
+    var exact = try renderWithOptions(a, source, &out, .{ .output_limit = output_limit });
+    defer exact.deinit();
+    out.end = 0;
+    try std.testing.expectError(error.LimitExceeded, renderWithOptions(a, "graph TD\nA & B --> C & D", &out, .{ .max_edges = 3 }));
+}
+
+test "host measurement and font preferences apply to one render" {
+    const Probe = struct {
+        fn width(context: ?*anyopaque, sample: []const u8, size: f64, style: u8) f64 {
+            const count: *usize = @ptrCast(@alignCast(context.?));
+            if (std.mem.eql(u8, sample, "Pele v1.13.0") and size == 16 and style == 0) count.* += 1;
+            return 123;
+        }
+    };
+    var count: usize = 0;
+    var buffer: [2048]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buffer);
+    var result = try renderWithOptions(std.testing.allocator, "info", &w, .{ .measurer = .{ .context = &count, .width = Probe.width }, .responsive = false, .font_family = "New Font, Arial", .font_family_mono = "bad;css" });
+    defer result.deinit();
+    try std.testing.expectEqual(139, result.width);
+    try std.testing.expectEqual(1, count);
+    try std.testing.expect(std.mem.find(u8, w.buffered(), "max-width:") == null);
+    try std.testing.expect(std.mem.find(u8, w.buffered(), "var(--pele-font,New Font, Arial)") != null);
+    try std.testing.expect(std.mem.find(u8, w.buffered(), "bad;css") == null);
+    w.end = 0;
+    var normal = try render(std.testing.allocator, "info", &w);
+    defer normal.deinit();
+    try std.testing.expect(normal.width != 139);
+    try std.testing.expect(std.mem.find(u8, w.buffered(), "max-width:") != null);
+    try std.testing.expectError(error.LimitExceeded, renderWithOptions(std.testing.allocator, "agentflow-beta TB\nstart --> process --> finish", &w, .{ .max_edges = 1 }));
+}
+
+test "detection checks a family without parsing the graph" {
+    const source = "---\ntitle: Example\n---\n%% comment\nflowchart LR\nA-->";
+    try std.testing.expect(supports(source));
+    try std.testing.expectEqualStrings("flowchart", detectType(source).?);
+    try std.testing.expectEqualStrings("flowchart-v2", detectSource(source).?.mermaidType);
+    try std.testing.expect(!supports("unknown syntax"));
 }
