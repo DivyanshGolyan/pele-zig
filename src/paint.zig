@@ -109,9 +109,11 @@ const Palette = struct {
         if (from == to or alpha <= 0) return from;
         if (alpha >= 1) return to;
         var rgb: RGB = undefined;
+        // Stabilize palette buckets when platform math differs near half channels.
+        const weight: u32 = @intFromFloat(@round(alpha * 4096));
         var key: usize = 0;
         for (&rgb, p.colors[from], p.colors[to]) |*v, a, b| {
-            v.* = @intFromFloat(@round(float(a) * (1 - alpha) + float(b) * alpha));
+            v.* = @intCast((a * (4096 - weight) + b * weight + 2048) >> 12);
             key = (key << 4) | (v.* >> 4);
         }
         if (p.cache[key] != 0) return p.cache[key];
@@ -450,6 +452,7 @@ pub fn render(allocator: std.mem.Allocator, svg_bytes: Bytes, options: raster.Op
     var palette = Palette.init(options.theme);
     const canvas = Canvas{ .width = width, .height = height, .data = data, .palette = &palette };
     try paint(allocator, canvas, scale, rest);
+    if (std.mem.allEqual(u8, data, 0)) return error.EmptyDiagram;
     return raster.indexedPng(allocator, width, height, data, std.mem.sliceAsBytes(palette.colors[0..palette.used]));
 }
 
@@ -529,6 +532,7 @@ fn paint(allocator: std.mem.Allocator, canvas: Canvas, scale: f64, body: Bytes) 
 test "restricted paint accepts a Pele shape and rejects external content" {
     const a = std.testing.allocator;
     const head = "<svg class=\"pele pele-test\" viewBox=\"0 0 100 100\">";
+    try std.testing.expectError(error.EmptyDiagram, render(a, head ++ "</svg>", .{}));
     const bytes = try render(a, head ++ "<circle cx=\"50\" cy=\"50\" r=\"45\"/></svg>", .{});
     defer a.free(bytes);
     try std.testing.expectEqualStrings("\x89PNG", bytes[0..4]);

@@ -22,7 +22,7 @@ pub fn main(init: std.process.Init) !void {
         var meta = try pele.renderWithOptions(allocator, source, writer, options);
         defer meta.deinit();
     } else if (std.mem.eql(u8, mode, "--png") or std.mem.eql(u8, mode, "--png-dark")) {
-        const png = try pele.renderPng(allocator, allocator, source, .{ .theme = if (std.mem.endsWith(u8, mode, "-dark")) .dark else .light });
+        const png = try pele.renderPng(allocator, allocator, source, .{ .now_ms = options.now_ms, .theme = if (std.mem.endsWith(u8, mode, "-dark")) .dark else .light });
         defer allocator.free(png);
         try writer.writeAll(png);
     } else if (std.mem.eql(u8, mode, "--json")) {

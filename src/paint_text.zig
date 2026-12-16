@@ -117,7 +117,9 @@ fn layout(canvas: anytype, style: anytype, text: []const u8, origin: ?f64) !f64 
         };
         const bits = if (ascii == 0) try symbol(cp) else 0;
         const advance = if (ascii != 0) metrics.width(&.{ascii}, style.size, if (style.mono) 4 else @intFromBool(style.bold)) else style.size * @as(f64, if (cp > 0xffff or cp == '—') 1 else 0.58);
-        if (origin != null and ascii != ' ' and (style.fill != null or style.stroke != null) and style.size > 0) paint(canvas, style, origin.? + width, ascii, bits, advance);
+        if (origin != null and ascii != ' ' and (style.fill != null or style.stroke != null) and style.size > 0) {
+            try paint(canvas, style, origin.? + width, ascii, bits, advance);
+        }
         width += advance;
     }
     return width;
@@ -130,7 +132,7 @@ fn clip(v: f64, limit: usize) usize {
     return @intFromFloat(@min(float(limit), @max(0, v)));
 }
 
-fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advance: f64) void {
+fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advance: f64) !void {
     const opacity = style.opacity * style.fill_opacity;
     const tile = if (ascii == 0) "" else raster.glyph(ascii);
     const unit = style.size / 48;
@@ -142,7 +144,7 @@ fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advanc
     const dx = q.x - p.x;
     const dy = q.y - p.y;
     const det = dx * dx + dy * dy;
-    if (!(det > 0) or !std.math.isFinite(det)) return;
+    if (!(det > 0) or !std.math.isFinite(det) or det * style.size * style.size < 1) return error.TextTooSmall;
     const center = style.map(pen + (if (ascii == 0) advance / 2 else 26 * sx), style.y - 14 * unit);
     const rx = (@abs(dx) * sx + @abs(dy) * sy) * side / 2;
     const ry = (@abs(dy) * sx + @abs(dx) * sy) * side / 2;

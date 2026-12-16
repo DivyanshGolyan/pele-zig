@@ -1,4 +1,6 @@
 """Run from the repo root after building .zig-cache/bench (see bench.md)."""
+import argparse
+import os
 import collections
 import io
 import json
@@ -7,6 +9,16 @@ import statistics
 import struct
 import subprocess
 import zlib
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument('variant', nargs='?', default='light', choices=['light', 'dark', 'expanded', 'expanded-dark'])
+variant = parser.parse_args().variant
+env = {k: v for k, v in os.environ.items() if k not in ('PELE_DARK', 'PELE_EXPANDED')}
+if 'dark' in variant:
+    env['PELE_DARK'] = '1'
+if 'expanded' in variant:
+    env['PELE_EXPANDED'] = '1'
 
 
 def check_png(data):
@@ -38,7 +50,7 @@ def run(cases, timed=False):
         if '\0' in source:
             raise ValueError('Embedded record separator')
         records.extend(('T' if timed else 'M').encode() + source.encode() + b'\0')
-    stream = io.BytesIO(subprocess.check_output(['.zig-cache/bench'], input=records))
+    stream = io.BytesIO(subprocess.check_output(['.zig-cache/bench'], input=records, env=env))
     for name in cases:
         status, *numbers = stream.readline().decode().split()
         graph, raster, output, *samples = map(int, numbers)
@@ -74,11 +86,18 @@ if len(fixtures) != 522:
 counts = collections.Counter()
 peaks = {}
 for name, status, total, *rest in run(fixtures):
+    expected = {'flowchart:69': 'UnsupportedShape', 'gantt:6': 'EmptyDiagram'}.get(name, 'ok')
+    if status != expected:
+        raise ValueError((name, expected, status))
+    if status != 'ok':
+        print('fallback', name, status)
     counts[status] += 1
     key = name.split(':')[0], 'ok' if status == 'ok' else 'fallback'
     count, peak = peaks.get(key, (0, (-1,)))
     peaks[key] = count + 1, max(peak, (total, name, status, *rest[:-1]))
 print(counts)
+if counts != {'ok': 520, 'EmptyDiagram': 1, 'UnsupportedShape': 1}:
+    raise ValueError('Changed PNG coverage, inspect fallback records')
 print('family result count total id status graph raster output dimensions')
 for key, (count, peak) in sorted(peaks.items()):
     print(*key, count, *peak)

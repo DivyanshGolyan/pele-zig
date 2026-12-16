@@ -66,6 +66,13 @@ pub fn main(init: std.process.Init) !void {
     var output_buf: [4096]u8 = undefined;
     var output = std.Io.File.stdout().writerStreaming(init.io, &output_buf);
     const w = &output.interface;
+    const expanded = init.environ_map.get("PELE_EXPANDED") != null;
+    const options: pele.raster.Options = .{
+        .theme = if (init.environ_map.get("PELE_DARK") != null) .dark else .light,
+        .max_width = if (expanded) 1600 else 800,
+        .max_height = if (expanded) 800 else 400,
+        .now_ms = 1767225600000,
+    };
     var cases = std.mem.tokenizeScalar(u8, bytes, 0);
     while (cases.next()) |record| {
         const source = record[1..];
@@ -81,7 +88,7 @@ pub fn main(init: std.process.Init) !void {
             try w.print("{d} {d}\n", .{ m.peak.graph, sink.fullCount() });
             continue;
         }
-        const png = pele.renderPng(graph.allocator(), image.allocator(), source, .{}) catch |err| {
+        const png = pele.renderPng(graph.allocator(), image.allocator(), source, options) catch |err| {
             if (m.live.total() != 0) return error.Leak;
             try w.print("{s} {d} {d} 0\n", .{ @errorName(err), m.peak.graph, m.peak.image });
             continue;
@@ -92,7 +99,7 @@ pub fn main(init: std.process.Init) !void {
         if (record[0] == 'T') {
             for (0..36) |i| {
                 const start = std.Io.Timestamp.now(init.io, .awake);
-                const actual = try pele.renderPng(a, a, source, .{});
+                const actual = try pele.renderPng(a, a, source, options);
                 const end = std.Io.Timestamp.now(init.io, .awake);
                 defer a.free(actual);
                 if (!std.mem.eql(u8, png, actual)) return error.OutputMismatch;

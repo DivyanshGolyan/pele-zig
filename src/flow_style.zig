@@ -361,10 +361,14 @@ test "click links retain normalized targets in node order and callbacks only add
     try std.testing.expect(mem.find(u8, out.buffered(), "select()") == null);
 }
 
-test "styled PNG and unsupported step routing fail explicitly" {
+test "styled PNG preserves yellow and unsupported step routing fails explicitly" {
     const root = @import("root.zig");
     const a = std.testing.allocator;
-    try std.testing.expectError(error.UnsupportedSyntax, root.renderPng(a, a, "graph TD\nA:::mark\nclassDef mark fill:yellow", .{}));
+    const png = try root.renderPng(a, a, "graph TD\nA:::mark\nclassDef mark fill:yellow", .{});
+    defer a.free(png);
+    const palette = mem.find(u8, png, "PLTE") orelse return error.MissingPalette;
+    const len = mem.readInt(u32, png[palette - 4 ..][0..4], .big);
+    try std.testing.expect(mem.find(u8, png[palette + 4 ..][0..len], "\xff\xff\x00") != null);
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     try std.testing.expectError(error.UnsupportedSyntax, root.parseFlowchart(arena.allocator(), "graph TD\nA name@--> B\nname@{ curve: stepBefore }"));

@@ -154,15 +154,15 @@ pub const raster = @import("raster.zig");
 /// The PNG belongs to the output allocator. Source and scratch can be
 /// released immediately after return.
 pub fn renderPng(scratch: std.mem.Allocator, output: std.mem.Allocator, source: []const u8, options: raster.Options) ![]u8 {
-    if (!std.unicode.utf8ValidateSlice(source)) return error.InvalidDiagram;
-    var arena = std.heap.ArenaAllocator.init(scratch);
-    defer arena.deinit();
-    const temp = arena.allocator();
-    const graph = try parseFlowchart(temp, source);
-    if (graph.styled) return error.UnsupportedSyntax;
-    for (graph.nodes) |node| if (node.cluster) return error.UnsupportedShape;
-    const layout = try layoutFlowchart(temp, graph);
-    return raster.render(output, layout, options);
+    if (options.max_width == 0 or options.max_height == 0 or options.max_width > 1600 or options.max_height > 800) return error.InvalidDimensions;
+    var drawing = std.Io.Writer.Allocating.init(output);
+    defer drawing.deinit();
+    var meta = renderWithOptions(scratch, source, &drawing.writer, .{ .now_ms = options.now_ms }) catch |err| switch (err) {
+        error.WriteFailed => return error.OutOfMemory,
+        else => return err,
+    };
+    meta.deinit();
+    return @import("paint.zig").render(output, drawing.written(), options);
 }
 
 test "render a PNG through the public API" {
@@ -191,5 +191,7 @@ test "source title and escaped content are independent of terminal preview suppo
     defer result.deinit();
     try std.testing.expect(std.mem.find(u8, out.buffered(), "Plan &amp; review") != null);
     try std.testing.expect(std.mem.find(u8, out.buffered(), "Read &quot;this&quot;") != null);
-    try std.testing.expectError(error.UnsupportedText, renderPng(std.testing.allocator, std.testing.allocator, source, .{}));
+    const png = try renderPng(std.testing.allocator, std.testing.allocator, source, .{});
+    defer std.testing.allocator.free(png);
+    try std.testing.expectEqualStrings("\x89PNG", png[0..4]);
 }
