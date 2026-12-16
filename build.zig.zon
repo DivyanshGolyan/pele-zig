@@ -1,0 +1,7 @@
+.{
+    .name = .pele_zig,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .paths = .{""},
+    .fingerprint = 0x93f9ccc0fde1a15a,
+}
