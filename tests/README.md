@@ -1,0 +1,27 @@
+# Pele SVG parity
+
+Run from the repository root with Node 20+ and a built native executable.
+
+```sh
+npm ci
+npm test
+npm run smoke
+npm run smoke -- flowchart:0 pie:1
+npm test -- --bin ./path/to/pele
+```
+
+Full mode checks 522 cases. Smoke mode checks the first case in each of 33 families or exactly the supplied zero-based `family:index` IDs. Both modes verify the entire reference digest first. Unknown IDs stop the run. Each failed case counts once, including unsupported diagrams. Any failure makes the command exit nonzero.
+
+Each process receives one unchanged UTF-8 source on stdin through EOF. On success it must write one JSON object to stdout. The runner compares `type`, `mermaidType`, `width`, `height`, `links` and `svg` exactly, including SVG whitespace and link order. Extra fields fail. The child inherits `TZ=UTC` and `SOURCE_DATE_EPOCH=1767225600`. Native code that reads the clock must honor that epoch to match the reference `Date.now()` of 2026-01-01 00:00 UTC.
+
+## Provenance
+
+`corpus/` contains the unmodified `tests/corpus/*-docs.json` arrays and root MIT [license](corpus/LICENSE) from [what1f/pele](https://github.com/what1f/pele/tree/bb8937b55c1c48fb14b88cfc51284dd145e0e530/tests/corpus). To reproduce the snapshot, run these commands in the upstream clone with an empty `snapshot/` directory.
+
+```sh
+ref=bb8937b55c1c48fb14b88cfc51284dd145e0e530
+git show "$ref:LICENSE" > snapshot/LICENSE
+git archive "$ref:tests/corpus" '*-docs.json' | tar -x -C snapshot
+```
+
+The pinned SHA-256 covers `JSON.stringify` of the original `first.ndjson` rows projected to `{file, i, source, svg}` in that order. `source` and the nested `svg.svg` are SHA-256 hex digests of UTF-8 strings. The runner reconstructs the rows in filename and array order with npm `pele@1.13.0`. Native comparisons use the full live results.

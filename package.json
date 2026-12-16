@@ -1,0 +1,9 @@
+{
+  "name": "pele-zig-tests",
+  "private": true,
+  "scripts": {
+    "test": "node tests/compare.mjs",
+    "smoke": "node tests/compare.mjs --smoke"
+  },
+  "devDependencies": { "pele": "1.13.0" }
+}
