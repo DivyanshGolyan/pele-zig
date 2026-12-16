@@ -12,20 +12,21 @@ fn matches(text: Text, choices: []const Text) bool {
     return false;
 }
 
-const ShapeSyntax = struct { open: Text, close: Text, shape: flow.Shape, names: []const Text };
+const ShapeSyntax = struct { open: Text, close: Text, shape: flow.Shape };
 const shapes = [_]ShapeSyntax{
-    .{ .open = "(((", .close = ")))", .shape = .double_circle, .names = &.{ "dbl-circ", "double-circle", "doublecircle" } },
-    .{ .open = "((", .close = "))", .shape = .circle, .names = &.{ "circle", "circ" } },
-    .{ .open = "([", .close = "])", .shape = .stadium, .names = &.{ "stadium", "terminal", "pill" } },
-    .{ .open = "[[", .close = "]]", .shape = .subroutine, .names = &.{ "fr-rect", "subprocess", "subproc", "framed-rectangle", "subroutine" } },
-    .{ .open = "[(", .close = ")]", .shape = .cylinder, .names = &.{ "cyl", "db", "database", "cylinder" } },
-    .{ .open = "{{", .close = "}}", .shape = .hexagon, .names = &.{ "hex", "hexagon", "prepare" } },
-    .{ .open = "[", .close = "]", .shape = .rect, .names = &.{ "rect", "proc", "process", "rectangle" } },
-    .{ .open = "(", .close = ")", .shape = .rounded, .names = &.{ "rounded", "event" } },
-    .{ .open = "{", .close = "}", .shape = .diamond, .names = &.{ "diam", "decision", "diamond", "question" } },
+    .{ .open = "(((", .close = ")))", .shape = .double_circle },
+    .{ .open = "((", .close = "))", .shape = .circle },
+    .{ .open = "([", .close = "])", .shape = .stadium },
+    .{ .open = "[[", .close = "]]", .shape = .subroutine },
+    .{ .open = "[(", .close = ")]", .shape = .cylinder },
+    .{ .open = "{{", .close = "}}", .shape = .hexagon },
+    .{ .open = ">", .close = "]", .shape = .odd },
+    .{ .open = "[", .close = "]", .shape = .rect },
+    .{ .open = "(", .close = ")", .shape = .rounded },
+    .{ .open = "{", .close = "}", .shape = .diamond },
 };
 
-/// The arena owns the graph arrays. IDs and labels borrow the source.
+/// The arena owns the graph arrays. IDs and unescaped labels borrow the source.
 pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
     var p: Parser = .{ .allocator = allocator, .rest = source };
     p.skipLines();
@@ -149,8 +150,24 @@ const Parser = struct {
             break :blk i;
         };
         const node = &p.nodes.items[index];
-        if (p.starts("(-") or p.starts("[/") or p.starts("[\\") or p.starts("[|") or p.starts(">")) return error.UnsupportedSyntax;
-        for (shapes) |syntax| {
+        if (p.eat("(-")) {
+            node.shape = .ellipse;
+            node.label = (try p.shapedLabel(')', "-/)")).text;
+        } else if (p.starts("[/") or p.starts("[\\")) {
+            const right = p.rest[1] == '/';
+            p.rest = p.rest[2..];
+            const label_data = try p.shapedLabel(']', "/\\()]?=");
+            node.label = label_data.text;
+            const slash = label_data.prefix == '/';
+            node.shape = if (right) (if (slash) .lean_r else .trap_b) else (if (slash) .trap_t else .lean_l);
+        } else if (p.eat("[|")) {
+            const key = p.until(":|]");
+            if (key.len == 0 or !p.eat(":")) return error.InvalidDiagram;
+            const value = p.until("|]");
+            if (value.len == 0 or !p.eat("|")) return error.InvalidDiagram;
+            node.shape = .rect;
+            node.label = try p.label("]");
+        } else for (shapes) |syntax| {
             if (p.eat(syntax.open)) {
                 node.shape = syntax.shape;
                 node.label = try p.label(syntax.close);
@@ -161,28 +178,74 @@ const Parser = struct {
         return index;
     }
 
+    fn shapedLabel(p: *Parser, end: u8, prefixes: Text) !struct { text: Text, prefix: u8 } {
+        const quoted_label = p.starts("\"");
+        const text = if (quoted_label) try p.quoted() else blk: {
+            var index = mem.findScalar(u8, p.rest, end) orelse return error.InvalidDiagram;
+            if (index + 1 < p.rest.len and p.rest[index + 1] == end) index += 1;
+            if (index < 2) return error.InvalidDiagram;
+            const label_text = p.rest[0 .. index - 1];
+            p.rest = p.rest[index - 1 ..];
+            break :blk label_text;
+        };
+        if (p.rest.len < 2 or p.rest[1] != end or mem.findScalar(u8, prefixes, p.rest[0]) == null) return error.InvalidDiagram;
+        const prefix = p.rest[0];
+        p.rest = p.rest[2..];
+        return .{ .text = try plain(text), .prefix = prefix };
+    }
+
     fn properties(p: *Parser, node: *flow.Node) !void {
         while (true) {
             p.skip(whitespace);
-            const key = mem.trimEnd(u8, p.until(":,}"), whitespace);
-            if (!p.eat(":")) return error.InvalidDiagram;
-            p.skip(horizontal);
-            const value = if (p.starts("\"")) try p.quoted() else mem.trimEnd(u8, p.until(",}\n"), horizontal);
-            if (value.len == 0 or mem.findAny(u8, value, "<'\\\n{}[]#") != null) return error.UnsupportedSyntax;
-            if (mem.eql(u8, key, "shape")) {
-                for (shapes) |syntax| {
-                    if (matches(value, syntax.names)) {
-                        node.shape = syntax.shape;
-                        break;
-                    }
-                } else return error.UnsupportedSyntax;
-            } else if (mem.eql(u8, key, "label")) {
-                node.label = value;
-            } else return error.UnsupportedSyntax;
-            p.skip(whitespace);
             if (p.eat("}")) return;
-            if (!p.eat(",")) return error.InvalidDiagram;
+            const key = mem.trimEnd(u8, p.until(":,}"), whitespace);
+            if (!p.eat(":") or p.rest.len == 0) return error.InvalidDiagram;
+            // Without a space after the colon, YAML reads the entire field as a key.
+            const has_value = mem.findScalar(u8, horizontal, p.rest[0]) != null;
+            p.skip(horizontal);
+            const value = if (p.starts("\"") or p.starts("'")) try p.propertyString() else mem.trimEnd(u8, p.until(",}\n"), horizontal);
+            if (has_value and value.len != 0) {
+                if (mem.eql(u8, key, "shape")) {
+                    node.shape = @import("flow_shapes.zig").lookup(value) orelse return error.UnsupportedSyntax;
+                } else if (mem.eql(u8, key, "label")) {
+                    if (mem.findAny(u8, value, "\n") != null or mem.find(u8, value, "<br") != null) return error.UnsupportedSyntax;
+                    node.label = mem.trim(u8, value, whitespace);
+                } else return error.UnsupportedSyntax;
+            }
+            p.skip(horizontal);
+            if (p.eat("}")) return;
+            if (!p.eat(",") and !p.eat("\n")) return error.InvalidDiagram;
         }
+    }
+
+    fn propertyString(p: *Parser) !Text {
+        const quote = p.rest[0];
+        p.rest = p.rest[1..];
+        var decoded: std.ArrayList(u8) = .empty;
+        var start: usize = 0;
+        var i: usize = 0;
+        while (i < p.rest.len) : (i += 1) {
+            const c = p.rest[i];
+            if (c == quote and !(quote == '\'' and i + 1 < p.rest.len and p.rest[i + 1] == quote)) {
+                const tail = p.rest[start..i];
+                p.rest = p.rest[i + 1 ..];
+                if (start == 0) return tail;
+                try decoded.appendSlice(p.allocator, tail);
+                return decoded.items;
+            }
+            if (c == quote or (quote == '"' and c == '\\')) {
+                if (i + 1 == p.rest.len) return error.InvalidDiagram;
+                try decoded.appendSlice(p.allocator, p.rest[start..i]);
+                i += 1;
+                try decoded.append(p.allocator, switch (p.rest[i]) {
+                    '"', '\\', '/', '\'' => p.rest[i],
+                    't' => '\t',
+                    else => return error.UnsupportedSyntax,
+                });
+                start = i + 1;
+            }
+        }
+        return error.InvalidDiagram;
     }
 
     fn quoted(p: *Parser) !Text {
@@ -313,7 +376,7 @@ test "malformed diagrams and unrepresentable syntax have distinct errors" {
     inline for (.{ "A[unclosed", "A[]", "A -->", "A-->|oops", "A[\"bad]", "A -- --> B", "A((x)", "A & " }) |body| {
         try std.testing.expectError(error.InvalidDiagram, parse(arena.allocator(), "graph TD\n" ++ body));
     }
-    inline for (.{ "subgraph one\nA\nend", "A ----> B", "A--hello-->B", "A@{ shape: cloud }", "A:::red", "A[\"`bold`\"]", "A(-ellipse-)", "A[/lean/]", "A\nstyle A fill:red" }) |body| {
+    inline for (.{ "subgraph one\nA\nend", "A ----> B", "A--hello-->B", "A@{ shape: unknown }", "A:::red", "A[\"`bold`\"]", "A\nstyle A fill:red" }) |body| {
         try std.testing.expectError(error.UnsupportedSyntax, parse(arena.allocator(), "graph TD\n" ++ body));
     }
 }
@@ -346,4 +409,36 @@ test "node budget and allocation failure" {
     try std.testing.expectError(error.LimitExceeded, parse(arena.allocator(), src.items));
     var empty = std.heap.FixedBufferAllocator.init(&.{});
     try std.testing.expectError(error.OutOfMemory, parse(empty.allocator(), "graph TD;A"));
+}
+
+test "shape delimiters, YAML aliases and escaped labels" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const graph = try parse(arena.allocator(),
+        \\flowchart LR
+        \\A(-oval-) --> B>odd] --> C[/lean/] --> D[\lean\]
+        \\E[/trap\] --> F[\trap/] --> G[|id:foo|value]
+        \\H@{shape: 'directory', label: "Joe's \"files\""}
+        \\I@{
+        \\  label: 'Tag, bracket [a]'
+        \\  shape: tagged-process
+        \\}
+        \\J@{shape:cloud}
+    );
+    const expected = [_]flow.Shape{ .ellipse, .odd, .lean_r, .lean_l, .trap_b, .trap_t, .rect, .folder, .tag_rect, .rect };
+    try std.testing.expectEqual(expected.len, graph.nodes.len);
+    for (graph.nodes, expected) |node, shape| try std.testing.expectEqual(shape, node.shape);
+    try std.testing.expectEqualStrings("Joe's \"files\"", graph.nodes[7].label);
+    try std.testing.expectEqualStrings("Tag, bracket [a]", graph.nodes[8].label);
+}
+
+test "malformed shape delimiters and invalid aliases" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    inline for (.{ "A(-", "A[/x]", "A[\\", "A[/\"open\"", "A@{label: 'open}" }) |body| {
+        try std.testing.expectError(error.InvalidDiagram, parse(arena.allocator(), "graph TD\n" ++ body));
+    }
+    inline for (.{ "ellipse", "lean_right", "stateStart", "constructor" }) |alias| {
+        try std.testing.expectError(error.UnsupportedSyntax, parse(arena.allocator(), "graph TD\nA@{shape: " ++ alias ++ "}"));
+    }
 }

@@ -5,53 +5,11 @@ const svg = @import("svg.zig");
 const coords = svg.coords;
 const metrics = @import("metrics.zig");
 const Point = flow.Point;
-const surface = " fill=\"var(--_s)\" stroke=\"var(--_b)\"";
-const outline = " fill=\"none\" stroke=\"var(--_b)\"/>";
-
-fn usesRadius(shape: flow.Shape) bool {
-    return shape == .rect or shape == .square or shape == .subroutine;
-}
-
-fn shapeName(shape: flow.Shape) []const u8 {
-    return switch (shape) {
-        .square, .rect => "rect",
-        .rounded => "rounded",
-        .stadium => "stadium",
-        .circle => "circle",
-        .double_circle => "dbl-circ",
-        .diamond => "diam",
-        .hexagon => "hex",
-        .subroutine => "fr-rect",
-        .cylinder => "cyl",
-    };
-}
-
-fn shapeSvg(out: *Writer, shape: flow.Shape, box: flow.Box) !void {
-    const x = box.width / 2;
-    const y = box.height / 2;
-    switch (shape) {
-        .circle, .double_circle => {
-            try coords(out, "<circle r=\"#\"" ++ surface ++ "/>", .{x});
-            if (shape == .double_circle) try coords(out, "<circle r=\"#\"" ++ outline, .{x - 5});
-        },
-        .diamond => try coords(out, "<polygon points=\"0,# #,0 0,# #,0\"" ++ surface ++ "/>", .{ -y, x, y, -x }),
-        .hexagon => try coords(out, "<polygon points=\"#,# #,# #,0 #,# #,# #,0\"" ++ surface ++ "/>", .{ 12 - x, -y, x - 12, -y, x, x - 12, y, 12 - x, y, -x }),
-        .cylinder => {
-            const r = @import("layout.zig").cap(box.width);
-            const h = y - r;
-            try coords(out, "<path d=\"M#,#A#,# 0 0 1 #,#V#A#,# 0 0 1 #,#Z\"" ++ surface ++ "/>", .{ -x, -h, x, r, x, -h, h, x, r, -x, h });
-            try coords(out, "<path d=\"M#,#A#,# 0 0 0 #,#\"" ++ outline, .{ -x, -h, x, r, x, -h });
-        },
-        .rect, .square, .subroutine, .rounded, .stadium => {
-            try coords(out, "<rect x=\"#\" y=\"#\" width=\"#\" height=\"#\"", .{ -x, -y, box.width, box.height });
-            if (!usesRadius(shape)) try coords(out, " rx=\"#\"", .{if (shape == .rounded) y / 2 else y});
-            try out.writeAll(surface);
-            if (usesRadius(shape)) try out.writeAll(" style=\"rx:var(--_r)\"");
-            try out.writeAll("/>");
-            if (shape == .subroutine) try coords(out, "<path d=\"M#,#V#M#,#V#\"" ++ outline, .{ 8 - x, -y, y, x - 8, -y, y });
-        },
-    }
-}
+const shapes = @import("flow_shapes.zig");
+const drawing = @import("flow_shape_svg.zig");
+const usesRadius = drawing.usesRadius;
+const shapeName = shapes.name;
+const shapeSvg = drawing.draw;
 
 fn edgeId(out: *Writer, graph: flow.Graph, index: usize) !void {
     const edge = graph.edges[index];
@@ -202,8 +160,8 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
         try svg.escape(out, node.id);
         try coords(out, "\" transform=\"translate(#,#)\">", .{ box.x, box.y });
         try shapeSvg(out, node.shape, box);
-        if (node.label.len != 0) {
-            const y: f64 = if (node.shape == .cylinder) 5.6 + @import("layout.zig").cap(box.width) / 2 else 5.6;
+        if (node.label.len != 0 and shapes.hasLabel(node.shape)) {
+            const y: f64 = 5.6 + @import("layout.zig").nodeSize(node).dy;
             try coords(out, "<text class=\"pele-label\" x=\"0\" y=\"#\" text-anchor=\"middle\">", .{y});
             try svg.escape(out, node.label);
             try out.writeAll("</text>");

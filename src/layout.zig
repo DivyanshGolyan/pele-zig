@@ -34,26 +34,10 @@ fn measure(label: []const u8, size: f64) Size {
     return .{ .w = widest, .h = if (count == 1) @round(size * 1.5) else @as(f64, @floatFromInt(count)) * @round(size * 1.3) };
 }
 
-pub fn cap(w: f64) f64 {
-    return @min(12, @max(6, w / 14));
-}
-fn nodeSize(node: f.Node) Size {
+const shapes = @import("flow_shapes.zig");
+pub fn nodeSize(node: f.Node) shapes.Size {
     const text = measure(node.label, 16);
-    const w = text.w + 36;
-    const h = text.h + 24;
-    return switch (node.shape) {
-        .rect, .rounded, .square => .{ .w = @max(48, w), .h = h },
-        .stadium => .{ .w = w + h / 2 - 8, .h = h },
-        .subroutine => .{ .w = w + 16, .h = h },
-        .hexagon => .{ .w = w + h / 2, .h = h },
-        .cylinder => .{ .w = @max(w, 56), .h = h + 2 * cap(@max(w, 56)) },
-        .diamond => .{ .w = text.w + 16 + 1.6 * (text.h + 8), .h = (text.w + 16) / 1.6 + text.h + 8 },
-        .circle, .double_circle => blk: {
-            const extra: f64 = if (node.shape == .circle) 16 else 26;
-            const d = @max(28, @sqrt(text.w * text.w + text.h * text.h)) + extra;
-            break :blk .{ .w = d, .h = d };
-        },
-    };
+    return shapes.size(node.shape, text.w, text.h);
 }
 
 // Work in cross-flow and along-flow coordinates until final projection.
@@ -68,27 +52,17 @@ const Vertex = struct {
     incoming: std.ArrayList(usize) = .empty,
     outgoing: std.ArrayList(usize) = .empty,
     pending: usize = 0,
-    fn port(v: Vertex, sideways: bool, leaving: bool, index: usize, count: usize) f.Point {
-        const span = @max(0, switch (v.shape) {
-            .circle, .double_circle, .diamond => v.cross * 0.6,
-            .stadium => if (sideways) v.cross * 0.6 else v.cross - v.along,
-            .cylinder => if (sideways) v.cross - 36 else v.cross * 0.6,
-            .hexagon => if (sideways) v.cross * 0.5 else v.cross - v.along / 2 - 12,
-            else => v.cross - 24,
-        });
+    fn port(v: Vertex, projection: Projection, leaving: bool, index: usize, count: usize) f.Point {
+        const sideways = projection.sideways;
+        const w = if (sideways) v.along else v.cross;
+        const h = if (sideways) v.cross else v.along;
+        const span = shapes.span(v.shape, w, h, sideways);
         const intervals: f64 = @floatFromInt(count - 1);
         const pitch = if (count == 1 or span < intervals * @as(f64, if (leaving) 4 else 8)) 0 else @min(16, span / intervals);
         const offset = pitch * (@as(f64, @floatFromInt(index)) - intervals / 2);
-        const k = offset * 2 / v.cross;
-        const bulge = 1 - @sqrt(1 - k * k);
-        const inset = switch (v.shape) {
-            .circle, .double_circle => bulge * v.along / 2,
-            .diamond => @abs(offset) * v.along / v.cross,
-            .hexagon => if (sideways) @abs(offset) / 2 else 0,
-            .stadium => if (sideways) bulge * v.cross / 2 else 0,
-            .cylinder => if (sideways) 0 else bulge * cap(v.cross),
-            else => 0,
-        };
+        const forward = leaving != projection.reverse;
+        const side: shapes.Side = if (sideways) (if (forward) .right else .left) else (if (forward) .bottom else .top);
+        const inset = shapes.inset(v.shape, w, h, side, offset);
         return .{ .x = v.x + offset, .y = v.y + if (leaving) v.along / 2 - inset else inset - v.along / 2 };
     }
 };
@@ -285,7 +259,7 @@ pub fn layout(allocator: Allocator, graph: f.Graph) !f.Layout {
             for (links, 0..) |i, k| {
                 if (k > 0 and context.other(links[k - 1]) == context.other(i)) return error.UnsupportedSyntax;
                 const path = paths[i];
-                path[if (leaving) 0 else path.len - 1] = p.project(v.port(sideways, leaving, k, links.len));
+                path[if (leaving) 0 else path.len - 1] = p.project(v.port(p, leaving, k, links.len));
                 if (leaving and path.len == 4) {
                     const rank = ranks[v.rank];
                     path[1] = p.project(.{ .x = path[1].x, .y = rank.bottom + 20.5 });
