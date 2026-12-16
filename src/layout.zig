@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 pub const measure = @import("flow_text.zig").measure;
 const shapes = @import("flow_shapes.zig");
 pub fn nodeSize(node: f.Node) shapes.Size {
-    const text = @import("flow_text.zig").measureStyled(node.label, node.style.size, node.style.font);
+    const text = @import("flow_text.zig").measureStyled(node.label, node.style().size, node.style().font);
     if (node.asset) |asset| return .{ .w = @max(asset.w(), text.w + 8), .h = asset.h() + if (text.h > 0) text.h + 6 else 0, .dy = if (asset.top) -asset.h() / 2 else asset.h() / 2 };
     return shapes.size(node.shape, text.w, text.h);
 }
@@ -23,6 +23,7 @@ const Vertex = struct {
     incoming: std.ArrayList(usize) = .empty,
     outgoing: std.ArrayList(usize) = .empty,
     pending: usize = 0,
+    out_degree: usize = 0,
     fn port(v: Vertex, projection: Projection, leaving: bool, index: usize, count: usize) f.Point {
         const sideways = projection.sideways;
         const w = if (sideways) v.along else v.cross;
@@ -46,11 +47,22 @@ const Rank = struct {
 };
 
 fn assignRanks(a: Allocator, vertices: []Vertex, edges: []const f.Edge) ![]Rank {
-    for (edges, 0..) |e, i| {
+    for (edges) |e| {
         if (e.from >= vertices.len or e.to >= vertices.len) return error.InvalidDiagram;
-        try vertices[e.from].outgoing.append(a, i);
-        try vertices[e.to].incoming.append(a, i);
+        vertices[e.from].out_degree += 1;
         vertices[e.to].pending += 1;
+    }
+    var adj = try a.alloc(usize, edges.len * 2);
+    for (vertices) |*v| {
+        const out = v.out_degree;
+        v.outgoing = .initBuffer(adj[0..out]);
+        adj = adj[out..];
+        v.incoming = .initBuffer(adj[0..v.pending]);
+        adj = adj[v.pending..];
+    }
+    for (edges, 0..) |e, i| {
+        vertices[e.from].outgoing.appendAssumeCapacity(i);
+        vertices[e.to].incoming.appendAssumeCapacity(i);
     }
     var queue: std.ArrayList(usize) = try .initCapacity(a, vertices.len);
     for (vertices, 0..) |v, i| if (v.pending == 0) {

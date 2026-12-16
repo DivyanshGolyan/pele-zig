@@ -40,6 +40,14 @@ pub const Style = struct {
     }
 };
 
+pub fn edit(a: A, slot: *?*Style) !*Style {
+    if (slot.*) |style| return style;
+    const style = try a.create(Style);
+    style.* = .{};
+    slot.* = style;
+    return style;
+}
+
 pub const Sheet = struct {
     definitions: std.StringHashMapUnmanaged(List) = .empty,
     defaults: Text = "",
@@ -101,7 +109,7 @@ pub const Sheet = struct {
                     }
                     const i = std.fmt.parseInt(usize, id, 10) catch return error.UnsupportedSyntax;
                     if (i >= p.edges.items.len) return error.InvalidDiagram;
-                    const styles = &p.edges.items[i].style.inline_css;
+                    const styles = &(try edit(a, &p.edges.items[i].custom)).inline_css;
                     styles.clearRetainingCapacity();
                     try styles.append(a, args);
                 },
@@ -110,11 +118,11 @@ pub const Sheet = struct {
                         const node = &p.nodes.items[i];
                         if (kind == .click) {
                             node.click = try links.parse(a, args);
-                            try node.style.addClass(a, "clickable");
-                        } else if (kind == .style) try node.style.inline_css.append(a, args) else try node.style.addClass(a, args);
+                            try (try edit(a, &node.custom)).addClass(a, "clickable");
+                        } else if (kind == .style) try (try edit(a, &node.custom)).inline_css.append(a, args) else try (try edit(a, &node.custom)).addClass(a, args);
                     }
                     if (kind == .class) for (p.edges.items) |*edge| {
-                        if (edge.id != null and eq(edge.id.?, id)) try edge.style.addClass(a, args);
+                        if (edge.id != null and eq(edge.id.?, id)) try (try edit(a, &edge.custom)).addClass(a, args);
                     };
                 },
             }
@@ -122,7 +130,9 @@ pub const Sheet = struct {
         return true;
     }
 
-    pub fn resolve(self: *Sheet, a: A, style: *Style, node: bool) !void {
+    pub fn resolve(self: *Sheet, a: A, slot: *?*Style, node: bool) !void {
+        if (slot.* == null and (if (node) !self.definitions.contains("default") and !self.definitions.contains("node") else self.defaults.len == 0)) return;
+        const style = try edit(a, slot);
         if (style.classes.items.len != 0) self.active = true;
         if (!self.active) return;
         var declarations: Declarations = .{};
@@ -262,7 +272,7 @@ pub fn attribute(out: *Writer, css: Text) !void {
 
 pub fn draw(out: *Writer, node: flow.Node, box: flow.Box) !void {
     const drawing = @import("flow_shape_svg.zig");
-    const style = node.style;
+    const style = node.style();
     if (style.shape.len == 0) return drawing.draw(out, node.shape, box);
     // Shape output consists of bounded geometry only. Apply styles to each surface and outline.
     var buf: [4096]u8 = undefined;
@@ -286,7 +296,7 @@ pub fn draw(out: *Writer, node: flow.Node, box: flow.Box) !void {
 }
 
 pub fn label(out: *Writer, node: flow.Node, dy: f64) !void {
-    const style = node.style;
+    const style = node.style();
     if (style.internal) try links.beginInternal(out, node.label);
     try out.writeAll("<text class=\"pele-label\"");
     if (style.ink.len != 0) switch (node.shape) {

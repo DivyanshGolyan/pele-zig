@@ -43,7 +43,7 @@ pub fn beginInternal(out: *Writer, label: Text) !void {
 pub fn collect(a: mem.Allocator, nodes: []const @import("flowchart.zig").Node) ![]const Link {
     var links: std.ArrayList(Link) = .empty;
     for (nodes) |node| {
-        if (node.style.internal) try links.append(a, .{ .id = node.id, .href = node.label, .internal = true });
+        if (node.style().internal) try links.append(a, .{ .id = node.id, .href = node.label, .internal = true });
         if (node.click.href.len != 0) try links.append(a, .{ .id = node.id, .href = node.click.href, .internal = false });
     }
     return links.items;

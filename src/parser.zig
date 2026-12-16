@@ -51,8 +51,8 @@ pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
         if (!p.eat(";")) try p.statement();
     }
     if (p.parent != null) return error.InvalidDiagram;
-    for (p.nodes.items) |*node| try p.sheet.resolve(allocator, &node.style, true);
-    for (p.edges.items) |*edge| try p.sheet.resolve(allocator, &edge.style, false);
+    for (p.nodes.items) |*node| try p.sheet.resolve(allocator, &node.custom, true);
+    for (p.edges.items) |*edge| try p.sheet.resolve(allocator, &edge.custom, false);
     const decode = @import("hierarchy_text.zig").decode;
     for (p.nodes.items) |*node| node.label = try @import("flow_text.zig").withoutIcons(allocator, try decode(allocator, node.label));
     for (p.edges.items) |*edge| edge.label = try decode(allocator, edge.label);
@@ -249,7 +249,7 @@ const Parser = struct {
         while (p.eat(":::")) {
             const start = p.rest;
             while (p.rest.len != 0 and !p.starts("--") and !p.starts("-.") and (std.ascii.isAlphanumeric(p.rest[0]) or p.rest[0] == '_' or p.rest[0] == '-')) p.rest = p.rest[1..];
-            try node.style.addClass(p.allocator, start[0 .. start.len - p.rest.len]);
+            try (try @import("flow_style.zig").edit(p.allocator, &node.custom)).addClass(p.allocator, start[0 .. start.len - p.rest.len]);
         }
         return index;
     }

@@ -127,8 +127,8 @@ fn finishPath(out: *Writer, edge: flow.Edge, start: Point, end: Point, dx: f64, 
         .invisible => unreachable,
     }
     try out.writeAll("/>");
-    try markerSvg(out, edge.start, start, -dx, -dy, edge.style.stroke);
-    try markerSvg(out, edge.end, end, dx, dy, edge.style.stroke);
+    try markerSvg(out, edge.start, start, -dx, -dy, edge.style().stroke);
+    try markerSvg(out, edge.end, end, dx, dy, edge.style().stroke);
 }
 
 fn edges(out: *Writer, layout: flow.Layout) !void {
@@ -143,7 +143,7 @@ fn edges(out: *Writer, layout: flow.Layout) !void {
         try out.writeAll("<g class=\"pele-edge\" data-id=\"");
         try edgeId(out, graph, i);
         try out.writeByte('"');
-        try styles.attribute(out, edge.style.line);
+        try styles.attribute(out, edge.style().line);
         try out.writeByte('>');
         try path(out, route, edge, if (layout.vertical.len > 0) layout.vertical[i] else down);
         try out.writeAll("</g>");
@@ -161,9 +161,9 @@ fn edges(out: *Writer, layout: flow.Layout) !void {
         const width = label.w + 8;
         try out.writeAll("<g class=\"pele-edge-label\" data-id=\"");
         try edgeId(out, graph, i);
-        if (edge.style.text.len != 0) {
+        if (edge.style().text.len != 0) {
             try coords(out, "\"><rect x=\"#\" y=\"#\" width=\"#\" height=\"21\" rx=\"3\" fill=\"var(--_bg)\"/><text", .{ x - width / 2, y - 10.5, width });
-            try styles.attribute(out, edge.style.text);
+            try styles.attribute(out, edge.style().text);
             try coords(out, " x=\"#\" y=\"#\" text-anchor=\"middle\">", .{ x, y + 4.9 });
             try svg.escape(out, edge.label);
             try out.writeAll("</text></g>");
@@ -182,7 +182,7 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
         if (node.asset == null and usesRadius(node.shape)) break true;
     } else false;
     var bold = false;
-    for (nodes) |node| bold = bold or node.style.font & 1 != 0 or text.hasBold(node.label);
+    for (nodes) |node| bold = bold or node.style().font & 1 != 0 or text.hasBold(node.label);
     for (layout.graph.edges) |edge| bold = bold or text.hasBold(edge.label);
     const title = layout.graph.title;
     try svg.begin(out, "flowchart", layout.width, layout.height, .{ .radius = radius, .title = title.len > 0, .bold = bold });
@@ -199,7 +199,7 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
     for (nodes, layout.boxes) |node, box| {
         if (node.cluster or (node.parent != null and box.width == 0 and box.height == 0)) continue;
         try out.print("<g class=\"pele-node pele-shape-{s}", .{if (node.asset) |asset| asset.class() else shapeName(node.shape)});
-        for (node.style.classes.items) |name| {
+        for (node.style().classes.items) |name| {
             try out.writeByte(' ');
             try svg.escape(out, name);
         }
@@ -208,7 +208,7 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
         try coords(out, "\" transform=\"translate(#,#)\">", .{ box.x, box.y });
         try node.click.begin(out);
         if (node.asset) |asset| try asset.draw(out, box.height) else try styles.draw(out, node, box);
-        if (node.label.len != 0 and shapes.hasLabel(node.shape)) if (node.style.ink.len == 0 and !node.style.internal and node.style.text.len == 0 and node.style.font == 0 and node.style.size == 16 and node.click.href.len == 0) {
+        if (node.label.len != 0 and shapes.hasLabel(node.shape)) if (node.style().ink.len == 0 and !node.style().internal and node.style().text.len == 0 and node.style().font == 0 and node.style().size == 16 and node.click.href.len == 0) {
             try text.draw(out, node.label, 16, 0, @import("layout.zig").nodeSize(node).dy, " class=\"pele-label\"");
         } else try styles.label(out, node, @import("layout.zig").nodeSize(node).dy);
         if (node.click.href.len != 0) try out.writeAll("</a>");

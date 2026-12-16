@@ -64,7 +64,11 @@ pub const Shape = enum {
 };
 const Style = @import("flow_style.zig").Style;
 pub const Node = struct {
-    style: Style = .{},
+    pub fn style(self: *const @This()) *const Style {
+        return self.custom orelse &.{};
+    }
+    custom: ?*Style = null,
+
     click: @import("flow_links.zig").Click = .{},
     id: []const u8,
     label: []const u8,
@@ -78,7 +82,11 @@ pub const Node = struct {
 pub const Marker = enum { none, point, circle, cross };
 pub const Stroke = enum { normal, dotted, thick, invisible };
 pub const Edge = struct {
-    style: Style = .{},
+    pub fn style(self: *const @This()) *const Style {
+        return self.custom orelse &.{};
+    }
+    custom: ?*Style = null,
+
     linear: bool = false,
     minlen: usize = 1,
     from: usize,
