@@ -108,3 +108,24 @@ pub fn input(source: Str) !Input {
     }
     return error.UnsupportedSyntax;
 }
+
+pub fn begin(o: *std.Io.Writer, kind: Str, accTitle: Str, accDescr: Str, width: f64, height: f64, style: svg.Style) !void {
+    if (accTitle.len == 0 and accDescr.len == 0) return svg.begin(o, kind, width, height, style);
+    var buffer: [2048]u8 = undefined;
+    var header = std.Io.Writer.fixed(&buffer);
+    try svg.begin(&header, kind, width, height, style);
+    try o.writeAll(header.buffered()[0 .. header.end - 1]);
+    if (accTitle.len > 0) try o.writeAll(" aria-labelledby=\"pele-title\"");
+    if (accDescr.len > 0) try o.writeAll(" aria-describedby=\"pele-desc\"");
+    try o.writeByte('>');
+    if (accTitle.len > 0) {
+        try o.writeAll("<title id=\"pele-title\">");
+        try svg.escape(o, accTitle);
+        try o.writeAll("</title>");
+    }
+    if (accDescr.len > 0) {
+        try o.writeAll("<desc id=\"pele-desc\">");
+        try svg.escape(o, accDescr);
+        try o.writeAll("</desc>");
+    }
+}
