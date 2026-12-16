@@ -58,7 +58,7 @@ const Lines = struct {
         while (words.next()) |word| {
             const at = @intFromPtr(word.ptr) - @intFromPtr(s.ptr);
             width += metrics.width(s[last .. at + word.len], self.size, self.font);
-            if (last != 0 and width > 200) {
+            if (last != 0 and width > metrics.flowchartWrap()) {
                 self.rest = rest[@intFromPtr(word.ptr) - @intFromPtr(rest.ptr) ..];
                 return s[0..last];
             }

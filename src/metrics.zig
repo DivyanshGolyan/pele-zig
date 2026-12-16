@@ -32,6 +32,7 @@ const bold = [95]u16{
 /// Negative or non-finite results request the built-in estimate.
 pub const TextMeasurer = struct {
     context: ?*anyopaque = null,
+    flowchart_wrap: u16 = 200,
     width: *const fn (?*anyopaque, []const u8, f64, u8) f64,
 };
 
@@ -50,6 +51,10 @@ pub fn useMeasurer(measurer: ?TextMeasurer) Scope {
     const previous = active;
     active = measurer;
     return .{ .previous = previous };
+}
+
+pub fn flowchartWrap() f64 {
+    return if (active) |m| @floatFromInt(m.flowchart_wrap) else 200;
 }
 
 pub fn width(text: []const u8, size: f64, style: u8) f64 {

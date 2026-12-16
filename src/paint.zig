@@ -55,6 +55,7 @@ fn attr(attrs: Bytes, key: Bytes) !Bytes {
 const RGB = [3]u8;
 const Palette = struct {
     colors: [256]RGB = @splat(.{ 0, 0, 0 }),
+    series: ?[8]RGB = null,
     base: usize = 8,
     used: usize = 64,
     cache: [4096]u8 = @splat(0),
@@ -76,6 +77,13 @@ const Palette = struct {
         for ([_]Bytes{ "var(--_bg)", "var(--_fg)", "var(--_m)", "var(--_l)", "var(--_s)", "var(--_a)", "var(--_b)", "var(--_c)" }, 0..) |name, i| if (eq(s, name)) return @intCast(i);
         if (starts(s, "var(--pele-") and std.mem.endsWith(u8, s, ")")) {
             const comma = std.mem.findScalar(u8, s, ',') orelse return unsupported;
+            if (p.series) |colors| {
+                const prefix = "var(--pele-series-";
+                if (comma == prefix.len + 1 and starts(s, prefix)) {
+                    const n = s[prefix.len];
+                    if (n >= '1' and n <= '8') return try p.exact(colors[n - '1']);
+                }
+            }
             s = s[comma + 1 .. s.len - 1];
         }
         var rgb: RGB = undefined;
@@ -98,6 +106,9 @@ const Palette = struct {
                 }
             } else return unsupported;
         }
+        return try p.exact(rgb);
+    }
+    fn exact(p: *Palette, rgb: RGB) !u8 {
         for (p.colors[0..p.base], 0..) |v, i| if (std.mem.eql(u8, &v, &rgb)) return @intCast(i);
         if (p.base == 64) return unsupported;
         p.colors[p.base] = rgb;
@@ -309,6 +320,7 @@ const Canvas = struct {
     width: usize,
     height: usize,
     palette: *Palette,
+    monospace: bool = false,
     pub fn blend(c: Canvas, x: usize, y: usize, color: u8, alpha: f64) void {
         const dst = &c.data[y * (c.width + 1) + 1 + x];
         dst.* = c.palette.blend(dst.*, color, alpha);
@@ -450,7 +462,11 @@ pub fn render(allocator: std.mem.Allocator, svg_bytes: Bytes, options: raster.Op
     defer allocator.free(data);
     @memset(data, 0);
     var palette = Palette.init(options.theme);
-    const canvas = Canvas{ .width = width, .height = height, .data = data, .palette = &palette };
+    if (options.colors) |c| {
+        palette.colors[0..8].* = .{ c.background, c.foreground, c.muted, c.line, c.surface, c.alternate, c.border, c.accent };
+        palette.series = c.series;
+    }
+    const canvas = Canvas{ .monospace = options.monospace, .width = width, .height = height, .data = data, .palette = &palette };
     try paint(allocator, canvas, scale, rest);
     if (std.mem.allEqual(u8, data, 0)) return error.EmptyDiagram;
     return raster.indexedPng(allocator, width, height, data, std.mem.sliceAsBytes(palette.colors[0..palette.used]));
@@ -554,4 +570,13 @@ test "paint clips translated paths, preserves winding holes and handles nested t
     try std.testing.expectEqual(@as(u8, 7), data[11 + 10]);
     try std.testing.expectEqual(@as(u8, 0), data[11 * 4 + 5]);
     for (0..10) |i| try std.testing.expectEqual(@as(u8, 0), data[11 * i]);
+}
+
+test "series theme changes only the default series paint, not an explicit color" {
+    var palette = Palette.init(.light);
+    palette.series = @splat(.{ 73, 86, 130 });
+    const themed = (try palette.color("var(--pele-series-1,#4c78a8)")).?;
+    const literal = (try palette.color("#4c78a8")).?;
+    try std.testing.expectEqual(RGB{ 73, 86, 130 }, palette.colors[themed]);
+    try std.testing.expectEqual(RGB{ 76, 120, 168 }, palette.colors[literal]);
 }

@@ -2,7 +2,20 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub const Theme = enum { light, dark };
-pub const Options = struct { max_width: u32 = 800, max_height: u32 = 400, theme: Theme = .light, now_ms: ?i64 = null };
+const RGB = [3]u8;
+pub const Colors = struct {
+    background: RGB,
+    foreground: RGB,
+    muted: RGB,
+    line: RGB,
+    surface: RGB,
+    alternate: RGB,
+    border: RGB,
+    accent: RGB,
+    series: ?[8]RGB = null,
+};
+
+pub const Options = struct { colors: ?Colors = null, monospace: bool = false, max_width: u32 = 800, max_height: u32 = 400, theme: Theme = .light, now_ms: ?i64 = null };
 pub const Error = error{ OutOfMemory, InvalidLayout, InvalidDimensions, UnsupportedShape, UnsupportedText, TextTooSmall };
 
 pub fn glyph(ch: u8) []const u8 {
@@ -82,4 +95,30 @@ test "decoded dark preview contains node text and an arrowhead wider than the sh
     const above = pixels[60 * 321 + 1 ..][0..320];
     try std.testing.expectEqual(0, above[160]);
     try std.testing.expect(above[194] != 0);
+}
+
+test "PNG host colors and fixed-width labels are scoped to the render" {
+    const a = std.testing.allocator;
+    const colors = Colors{
+        .background = .{ 243, 238, 226 },
+        .foreground = .{ 47, 43, 37 },
+        .muted = .{ 106, 98, 83 },
+        .line = .{ 106, 98, 83 },
+        .surface = .{ 234, 226, 207 },
+        .alternate = .{ 226, 215, 189 },
+        .border = .{ 196, 184, 156 },
+        .accent = .{ 31, 45, 107 },
+    };
+    const options = Options{ .monospace = true, .colors = colors };
+    const narrow = try renderPng(a, a, "graph TD\nA[iiiiiiiiii]", options);
+    defer a.free(narrow);
+    const wide = try renderPng(a, a, "graph TD\nA[WWWWWWWWWW]", options);
+    defer a.free(wide);
+    try std.testing.expectEqualSlices(u8, narrow[16..24], wide[16..24]);
+    try std.testing.expectEqualSlices(u8, &colors.background, narrow[41..44]);
+    try std.testing.expectEqualSlices(u8, &colors.border, narrow[59..62]);
+    const plain = try renderPng(a, a, "graph TD\nA[iiiiiiiiii]", .{});
+    defer a.free(plain);
+    try std.testing.expect(!std.mem.eql(u8, plain[16..24], narrow[16..24]));
+    try std.testing.expect(!std.mem.eql(u8, plain[41..44], narrow[41..44]));
 }

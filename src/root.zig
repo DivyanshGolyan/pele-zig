@@ -182,13 +182,20 @@ test "rendering a plain directed edge preserves its SVG and metadata" {
 
 pub const raster = @import("raster.zig");
 
+fn monoWidth(_: ?*anyopaque, text: []const u8, size: f64, style: u8) f64 {
+    return metrics.defaultWidth(text, size, style | 4);
+}
+
 /// The PNG belongs to the output allocator. Source and scratch can be
 /// released immediately after return.
 pub fn renderPng(scratch: std.mem.Allocator, output: std.mem.Allocator, source: []const u8, options: raster.Options) ![]u8 {
     if (options.max_width == 0 or options.max_height == 0 or options.max_width > 1600 or options.max_height > 800) return error.InvalidDimensions;
     var drawing = std.Io.Writer.Allocating.init(output);
     defer drawing.deinit();
-    var meta = renderWithOptions(scratch, source, &drawing.writer, .{ .now_ms = options.now_ms }) catch |err| switch (err) {
+    const measurer: ?TextMeasurer = if (options.monospace) .{ .width = monoWidth, .flowchart_wrap = 240 } else null;
+    const scope = metrics.useMeasurer(measurer);
+    defer scope.restore();
+    var meta = renderWithOptions(scratch, source, &drawing.writer, .{ .now_ms = options.now_ms, .measurer = measurer }) catch |err| switch (err) {
         error.WriteFailed => return error.OutOfMemory,
         else => return err,
     };

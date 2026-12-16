@@ -38,4 +38,4 @@ npm test -- --extra
 
 Node is used only for development. The [full differential suite](tests/README.md) checks 522 examples across 33 families against the pinned renderer. It compares SVG bytes and result metadata. Unsupported cases count as failures. This suite does not establish PNG fidelity, error compatibility or support for arbitrary Mermaid syntax. Rich text, complex routing, styles, YAML, accessibility directives and host callbacks have incomplete coverage. See [resource probes](tests/bench.md) to measure native allocation and latency separately.
 
-See [LICENSE](LICENSE) for upstream credits. Distribute the [font license](src/raster-OFL.txt) with binaries containing the derived glyph atlas.
+See [LICENSE](LICENSE) for upstream credits. Distribute the [Lato license](src/raster-OFL.txt) and [JetBrains Mono license](src/mono-OFL.txt) with binaries containing the derived glyph atlases. Set `monospace` on PNG options to use the fixed-width face for both layout and drawing. `colors` overrides the eight theme roles and optionally the chart series palette without changing source-defined colors or SVG output.

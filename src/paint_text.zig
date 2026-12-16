@@ -132,22 +132,33 @@ fn clip(v: f64, limit: usize) usize {
     return @intFromFloat(@min(float(limit), @max(0, v)));
 }
 
+fn monoPixel(ch: u8, x: usize, y: usize) u8 {
+    const index = (@as(usize, ch - 32) * 48 + y) * 32 + x;
+    const byte = @embedFile("mono.bin")[index / 2];
+    return (if (index % 2 == 0) byte >> 4 else byte & 15) * 17;
+}
+
 fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advance: f64) !void {
     const opacity = style.opacity * style.fill_opacity;
-    const tile = if (ascii == 0) "" else raster.glyph(ascii);
-    const unit = style.size / 48;
-    const sx = if (ascii == 0) advance / 8 else advance * 4 / float(tile[0]);
+    const mono = canvas.monospace and ascii != 0;
+    const tile = if (mono or ascii == 0) "" else raster.glyph(ascii);
+    const unit = style.size / @as(f64, if (mono) 36 else 48);
+    const sx = if (ascii == 0) advance / 8 else if (mono) unit else advance * 4 / float(tile[0]);
     const sy = if (ascii == 0) @min(advance, style.size * 0.8) / 8 else unit;
-    const side: f64 = if (ascii == 0) 8 else 64;
+    const w: f64 = if (ascii == 0) 8 else if (mono) 32 else 64;
+    const h: f64 = if (mono) 48 else w;
+    const baseline: f64 = if (mono) 35 else 46;
     const p = style.map(pen, style.y);
     const q = style.map(pen + 1, style.y);
     const dx = q.x - p.x;
     const dy = q.y - p.y;
     const det = dx * dx + dy * dy;
     if (!(det > 0) or !std.math.isFinite(det) or det * style.size * style.size < 1) return error.TextTooSmall;
-    const center = style.map(pen + (if (ascii == 0) advance / 2 else 26 * sx), style.y - 14 * unit);
-    const rx = (@abs(dx) * sx + @abs(dy) * sy) * side / 2;
-    const ry = (@abs(dy) * sx + @abs(dx) * sy) * side / 2;
+    const center_x = if (ascii == 0) advance / 2 else if (mono) 11 * sx else 26 * sx;
+    const center_y = if (mono) 11 * unit else 14 * unit;
+    const center = style.map(pen + center_x, style.y - center_y);
+    const rx = (@abs(dx) * sx * w + @abs(dy) * sy * h) / 2;
+    const ry = (@abs(dy) * sx * w + @abs(dx) * sy * h) / 2;
     for (clip(center.y - ry, canvas.height)..clip(@ceil(center.y + ry), canvas.height)) |y| {
         for (clip(center.x - rx, canvas.width)..clip(@ceil(center.x + rx), canvas.width)) |x| {
             var coverage: usize = 0;
@@ -155,14 +166,17 @@ fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advanc
                 const u = float(x) + (float(i) + 0.5) / 3 - center.x;
                 const v = float(y) + (float(j) + 0.5) / 3 - center.y;
 
-                const ty = (v * dx - u * dy) / (det * sy) + side / 2;
-                const shear = if (style.italic and ascii != 0) (ty - 46) * 0.18 * sy / sx else 0;
-                const tx = (u * dx + v * dy) / (det * sx) + side / 2 + shear;
-                if (!(tx >= 0 and tx < side and ty >= 0 and ty < side)) continue;
+                const ty = (v * dx - u * dy) / (det * sy) + h / 2;
+                const shear = if (style.italic and ascii != 0) (ty - baseline) * 0.18 * sy / sx else 0;
+                const tx = (u * dx + v * dy) / (det * sx) + w / 2 + shear;
+                if (!(tx >= 0 and tx < w and ty >= 0 and ty < h)) continue;
                 const col: usize = @intFromFloat(tx);
                 const row: usize = @intFromFloat(ty);
                 if (ascii == 0) {
                     if (bits >> @intCast(63 - row * 8 - col) & 1 != 0) coverage += 255;
+                } else if (mono) {
+                    const a = monoPixel(ascii, col, row);
+                    coverage += if (style.bold and col > 0) @max(a, monoPixel(ascii, col - 1, row)) else a;
                 } else {
                     const k = 1 + row * 64 + col;
                     coverage += if (style.bold and col > 0) @max(tile[k], tile[k - 1]) else tile[k];
@@ -211,6 +225,7 @@ test "rotated inline spans keep one centered anchor" {
         }
     };
     const Canvas = struct {
+        monospace: bool = false,
         width: usize = 32,
         height: usize = 64,
         pixels: [64][32]u8 = @splat(@splat(0)),
