@@ -125,7 +125,7 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     const graph = try parseFlowchart(temp, body);
     const layout = try layoutFlowchart(temp, graph);
     try writeFlowchart(out, layout);
-    return .{ .type = "flowchart", .mermaidType = "flowchart-v2", .width = layout.width, .height = layout.height };
+    return .{ .type = "flowchart", .mermaidType = "flowchart-v2", .links = try @import("flow_links.zig").collect(temp, graph.nodes), .width = layout.width, .height = layout.height };
 }
 
 test "an exhausted output writer or scratch allocator never returns a completed diagram" {
@@ -158,6 +158,7 @@ pub fn renderPng(scratch: std.mem.Allocator, output: std.mem.Allocator, source: 
     defer arena.deinit();
     const temp = arena.allocator();
     const graph = try parseFlowchart(temp, source);
+    if (graph.styled) return error.UnsupportedSyntax;
     const layout = try layoutFlowchart(temp, graph);
     return raster.render(output, layout, options);
 }

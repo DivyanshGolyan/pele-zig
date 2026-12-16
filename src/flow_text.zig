@@ -40,6 +40,7 @@ const Lines = struct {
     rest: ?Text,
     rich: bool,
     size: f64,
+    font: u8 = 0,
 
     fn init(raw: Text, size: f64) Lines {
         const rich = markdown(raw);
@@ -56,7 +57,7 @@ const Lines = struct {
         var last: usize = 0;
         while (words.next()) |word| {
             const at = @intFromPtr(word.ptr) - @intFromPtr(s.ptr);
-            width += metrics.width(s[last .. at + word.len], self.size, 0);
+            width += metrics.width(s[last .. at + word.len], self.size, self.font);
             if (last != 0 and width > 200) {
                 self.rest = rest[@intFromPtr(word.ptr) - @intFromPtr(rest.ptr) ..];
                 return s[0..last];
@@ -70,15 +71,19 @@ const Lines = struct {
 pub const Size = struct { w: f64 = 0, h: f64 = 0, lh: f64 = 0, count: usize = 0, shared: u8 = 0 };
 
 pub fn measure(raw: Text, size: f64) Size {
+    return measureStyled(raw, size, 0);
+}
+pub fn measureStyled(raw: Text, size: f64, font: u8) Size {
     if (raw.len == 0) return .{};
     var lines = Lines.init(raw, size);
+    lines.font = font;
     var m = Size{ .shared = 3 };
     while (lines.next()) |line| {
         var spans = Spans{ .rest = line, .rich = lines.rich };
         var w: f64 = 0;
         while (spans.next()) |span| {
             m.shared &= span.style;
-            w += metrics.width(span.text, size, span.style);
+            w += metrics.width(span.text, size, span.style | font);
         }
         if (line.len == 0) m.shared = 0;
         m.w = @max(m.w, w);

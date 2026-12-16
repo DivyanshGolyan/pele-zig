@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 const measure = @import("flow_text.zig").measure;
 const shapes = @import("flow_shapes.zig");
 pub fn nodeSize(node: f.Node) shapes.Size {
-    const text = measure(node.label, 16);
+    const text = @import("flow_text.zig").measureStyled(node.label, node.style.size, node.style.font);
     if (node.asset) |asset| return .{ .w = @max(asset.w(), text.w + 8), .h = asset.h() + if (text.h > 0) text.h + 6 else 0, .dy = if (asset.top) -asset.h() / 2 else asset.h() / 2 };
     return shapes.size(node.shape, text.w, text.h);
 }

@@ -163,7 +163,7 @@ pub const Input = struct {
         var rest = header;
         if (!take(&rest, kind)) return error.UnsupportedSyntax;
         if (eq(kind, "radar") and !take(&rest, "-beta")) return error.UnsupportedSyntax;
-        if (eq(kind, "packet")) _ = take(&rest, "-beta");
+        if (eq(kind, "packet") or eq(kind, "block") or eq(kind, "architecture")) _ = take(&rest, "-beta");
         if (eq(kind, "radar")) _ = take(&rest, ":");
         in.pending = rest;
         return in;

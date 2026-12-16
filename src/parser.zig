@@ -49,15 +49,18 @@ pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
         if (p.rest.len == 0) break;
         if (!p.eat(";")) try p.statement();
     }
+    for (p.nodes.items) |*node| try p.sheet.resolve(allocator, &node.style, true);
+    for (p.edges.items) |*edge| try p.sheet.resolve(allocator, &edge.style, false);
     const decode = @import("hierarchy_text.zig").decode;
     for (p.nodes.items) |*node| node.label = try @import("flow_text.zig").withoutIcons(allocator, try decode(allocator, node.label));
     for (p.edges.items) |*edge| edge.label = try decode(allocator, edge.label);
-    return .{ .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
+    return .{ .styled = p.sheet.active, .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
 }
 
 const Parser = struct {
     allocator: mem.Allocator,
     rest: Text,
+    sheet: @import("flow_style.zig").Sheet = .{},
     ids: std.StringHashMapUnmanaged(usize) = .empty,
     nodes: std.ArrayList(flow.Node) = .empty,
     edges: std.ArrayList(flow.Edge) = .empty,
@@ -109,6 +112,7 @@ const Parser = struct {
     }
 
     fn statement(p: *Parser) !void {
+        if (try p.sheet.directive(p)) return;
         var buffers: [2][max_nodes]usize = undefined;
         var slot: usize = 0;
         var from = try p.group(&buffers[slot]);
@@ -191,6 +195,11 @@ const Parser = struct {
             }
         }
         if (p.eat("@{")) try p.properties(node);
+        while (p.eat(":::")) {
+            const start = p.rest;
+            while (p.rest.len != 0 and !p.starts("--") and !p.starts("-.") and (std.ascii.isAlphanumeric(p.rest[0]) or p.rest[0] == '_' or p.rest[0] == '-')) p.rest = p.rest[1..];
+            try node.style.addClass(p.allocator, start[0 .. start.len - p.rest.len]);
+        }
         return index;
     }
 
@@ -404,7 +413,7 @@ test "malformed diagrams and unrepresentable syntax have distinct errors" {
     inline for (.{ "A[unclosed", "A[]", "A -->", "A-->|oops", "A[\"bad]", "A -- --> B", "A((x)", "A & " }) |body| {
         try std.testing.expectError(error.InvalidDiagram, parse(arena.allocator(), "graph TD\n" ++ body));
     }
-    inline for (.{ "subgraph one\nA\nend", "A ----> B", "A--hello-->B", "A@{ shape: unknown }", "A:::red", "A\nstyle A fill:red" }) |body| {
+    inline for (.{ "subgraph one\nA\nend", "A ----> B", "A--hello-->B", "A@{ shape: unknown }", "A:::" }) |body| {
         try std.testing.expectError(error.UnsupportedSyntax, parse(arena.allocator(), "graph TD\n" ++ body));
     }
 }
