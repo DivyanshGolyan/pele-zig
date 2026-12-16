@@ -57,6 +57,48 @@ const Channel = struct {
     }
 };
 
+// Direct-color Request.png roles from Rui 2bda2f4.
+const rui_light: pele.raster.Colors = .{
+    .background = .{ 0xf3, 0xee, 0xe2 },
+    .foreground = .{ 0x2f, 0x2b, 0x25 },
+    .muted = .{ 0x6a, 0x62, 0x53 },
+    .line = .{ 0x6a, 0x62, 0x53 },
+    .surface = .{ 0xea, 0xe2, 0xcf },
+    .alternate = .{ 0xe2, 0xd7, 0xbd },
+    .border = .{ 0xc4, 0xb8, 0x9c },
+    .accent = .{ 0x1f, 0x2d, 0x6b },
+    .series = .{
+        .{ 0x49, 0x56, 0x82 },
+        .{ 0x93, 0x54, 0x1f },
+        .{ 0x50, 0x68, 0x40 },
+        .{ 0x9e, 0x41, 0x41 },
+        .{ 0x31, 0x68, 0x69 },
+        .{ 0x72, 0x51, 0x84 },
+        .{ 0x79, 0x59, 0x47 },
+        .{ 0x63, 0x5d, 0x48 },
+    },
+};
+const rui_dark: pele.raster.Colors = .{
+    .background = .{ 0x1b, 0x21, 0x36 },
+    .foreground = .{ 0xdd, 0xd5, 0xc3 },
+    .muted = .{ 0xa8, 0x9f, 0x8c },
+    .line = .{ 0xa8, 0x9f, 0x8c },
+    .surface = .{ 0x24, 0x2b, 0x45 },
+    .alternate = .{ 0x30, 0x37, 0x4f },
+    .border = .{ 0x4b, 0x53, 0x75 },
+    .accent = .{ 0xb7, 0xc2, 0xe8 },
+    .series = .{
+        .{ 0xa3, 0xb2, 0xe6 },
+        .{ 0xe1, 0xaa, 0x60 },
+        .{ 0xa2, 0xbf, 0x87 },
+        .{ 0xe8, 0x8f, 0x79 },
+        .{ 0x7b, 0xbf, 0xbb },
+        .{ 0xc8, 0xa2, 0xd9 },
+        .{ 0xd4, 0xae, 0x97 },
+        .{ 0xb7, 0xad, 0x8d },
+    },
+};
+
 pub fn main(init: std.process.Init) !void {
     const a = init.gpa;
     var input_buf: [4096]u8 = undefined;
@@ -67,8 +109,12 @@ pub fn main(init: std.process.Init) !void {
     var output = std.Io.File.stdout().writerStreaming(init.io, &output_buf);
     const w = &output.interface;
     const expanded = init.environ_map.get("PELE_EXPANDED") != null;
+    const dark = init.environ_map.get("PELE_DARK") != null;
+    const rui = init.environ_map.get("PELE_RUI") != null;
     const options: pele.raster.Options = .{
-        .theme = if (init.environ_map.get("PELE_DARK") != null) .dark else .light,
+        .theme = if (!rui and dark) .dark else .light,
+        .monospace = rui,
+        .colors = if (!rui) null else if (dark) rui_dark else rui_light,
         .max_width = if (expanded) 1600 else 800,
         .max_height = if (expanded) 800 else 400,
         .now_ms = 1767225600000,

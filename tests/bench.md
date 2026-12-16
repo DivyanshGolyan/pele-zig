@@ -4,7 +4,7 @@ Run from the checkout root with Zig 0.17.1 and Python 3.9 or later.
 
 ```sh
 mkdir -p .zig-cache
-zig build-exe -O ReleaseFast --dep pele -Mroot=tests/bench.zig -O ReleaseFast -Mpele=src/root.zig -femit-bin=.zig-cache/bench
+zig build-exe -j1 -O ReleaseFast --dep pele -Mroot=tests/bench.zig -O ReleaseFast -Mpele=src/root.zig -femit-bin=.zig-cache/bench
 python3 tests/bench.py
 ```
 
@@ -71,3 +71,21 @@ Chain and branch here are the two small examples in the timed loop, with 186 mea
 Use Python 3.10 or later. Run `python3 tests/png.py > previews.json` on a reference host, then `python3 tests/png.py --reference previews.json` on the other host after copying the manifest. `--bin` selects another executable. This compares exact light and dark PNG digests and both fallback reasons. It checks repeatability, not visual fidelity.
 
 At `a5e5fee`, ReleaseSafe standalone executables on Apple Silicon macOS and in an offline Linux arm64 container matched all SVGs and metadata. The container ran both arm64 and emulated x86-64 statically linked musl binaries. All 520 inline PNG byte streams per theme and both fallback results matched across the three builds. Checks of packaged Rui on native Linux hardware remain separate.
+
+## Rui direct-color PNG probe
+
+Build the probe above. On a Rui compute host prefix the build command with `~/bin/rui-compute run --`. From the checkout root, set `example` to a file containing raw Mermaid source. Omit `--example "$example"` to run only the built-in inputs.
+
+```sh
+status=0
+for mode in light expanded dark expanded-dark; do
+    python3 tests/bench.py "$mode" --rui --example "$example" --details > "$mode.log" || status=1
+done
+test "$status" = 0
+```
+
+`--rui` selects monospace text and the direct-color roles and series from Rui `2bda2f4` (`src/diagram_feed.zig` and `src/theme.zig`). Rui passes explicit colors and leaves the base theme at its default in both modes. The probe checks the first palette entry against Rui's ground color. It uses the inline and expanded ceilings, fixes the Gantt clock at 2026-01-01 UTC and calls `renderPng` directly. This excludes cache hits, terminal transport, viewer layout and indexed terminal color selection.
+
+The six timing processes also cover `sequence:1`, `gantt:0` and `pie:0` with `--rui`. `--details` prints each run's 31 samples in nanoseconds and all 522 corpus records in the same column order as the timed rows, without timing columns. Total is the maximum simultaneous requested bytes across both allocators. The output column is final PNG length and raster is peak image bytes less that length. Neither column measures an independent peak.
+
+At `9889aa5` the Rui modes have one additional fallback. `swimlane:12` returns `UnsupportedSyntax` because the monospace decision label `Can support solve it?` exceeds the 200-pixel node text limit. The same fixture succeeds with default metrics. The probe still expects 520 successful PNGs. It reports unexpected statuses after printing the full corpus summary and exits with a failure on this pre-fix revision.

@@ -13,8 +13,14 @@ import zlib
 
 parser = argparse.ArgumentParser()
 parser.add_argument('variant', nargs='?', default='light', choices=['light', 'dark', 'expanded', 'expanded-dark'])
-variant = parser.parse_args().variant
-env = {k: v for k, v in os.environ.items() if k not in ('PELE_DARK', 'PELE_EXPANDED')}
+parser.add_argument('--rui', action='store_true', help='Use Rui direct colors and monospace text')
+parser.add_argument('--details', action='store_true', help='Print each corpus result and raw timing sample')
+parser.add_argument('--example', type=pathlib.Path, help='Time an additional Mermaid input')
+args = parser.parse_args()
+variant = args.variant
+env = {k: v for k, v in os.environ.items() if k not in ('PELE_DARK', 'PELE_EXPANDED', 'PELE_RUI')}
+if args.rui:
+    env['PELE_RUI'] = '1'
 if 'dark' in variant:
     env['PELE_DARK'] = '1'
 if 'expanded' in variant:
@@ -36,6 +42,10 @@ def check_png(data):
     width, height, depth, color, compression, filters, interlace = struct.unpack('>IIBBBBB', chunks[b'IHDR'])
     if (depth, color, compression, filters, interlace) != (8, 3, 0, 0, 0) or chunks[b'IEND']:
         raise ValueError('Unexpected PNG format')
+    if args.rui:
+        paper = '1b2136' if 'dark' in variant else 'f3eee2'
+        if chunks[b'PLTE'][:3].hex() != paper:
+            raise ValueError('Missing Rui background')
     pixels = zlib.decompress(chunks[b'IDAT'])
     if len(pixels) != (width + 1) * height or any(pixels[::width + 1]):
         raise ValueError('Unexpected scanlines')
@@ -62,12 +72,27 @@ def run(cases, timed=False):
         raise ValueError('Extra records')
 
 
+fixtures = {}
+for path in sorted(pathlib.Path('tests/corpus').glob('*-docs.json')):
+    family = path.name.removesuffix('-docs.json')
+    for i, source in enumerate(json.loads(path.read_text(encoding='utf8'))):
+        fixtures[f'{family}:{i}'] = source
+if len(fixtures) != 522:
+    raise ValueError('Expected 522 fixtures')
+
 examples = {'chain': 'flowchart LR\nLoad --> Check --> Save',
             'branch': 'flowchart TD\nStart --> Check\nCheck --> Accept\nCheck --> Reject'}
+if args.rui:
+    for name in ('sequence:1', 'gantt:0', 'pie:0'):
+        examples[name] = fixtures[name]
+if args.example:
+    examples['example'] = args.example.read_bytes().decode('utf8')
 print('name status total graph raster output dimensions min median p95 max (ns)')
 pooled = collections.defaultdict(list)
 for i in range(6):
     for *row, samples in run(dict(reversed(list(examples.items()))) if i % 2 else examples, timed=True):
+        if args.details:
+            print('samples', row[0], i, *samples)
         pooled[row[0]].extend(samples)
         print(*row, min(samples), statistics.median(samples), sorted(samples)[29], max(samples))
 
@@ -76,28 +101,27 @@ for name, samples in pooled.items():
 
 stress = 'flowchart LR\n' + '\n'.join(f'N{i} --> N{i+1}' for i in range(200))
 print(*next(run({'stress': stress}))[:-1])
-fixtures = {}
-for path in sorted(pathlib.Path('tests/corpus').glob('*-docs.json')):
-    family = path.name.removesuffix('-docs.json')
-    for i, source in enumerate(json.loads(path.read_text(encoding='utf8'))):
-        fixtures[f'{family}:{i}'] = source
-if len(fixtures) != 522:
-    raise ValueError('Expected 522 fixtures')
+fallbacks = {'flowchart:69': 'UnsupportedShape', 'gantt:6': 'EmptyDiagram'}
+unexpected = []
 counts = collections.Counter()
 peaks = {}
 for name, status, total, *rest in run(fixtures):
-    expected = {'flowchart:69': 'UnsupportedShape', 'gantt:6': 'EmptyDiagram'}.get(name, 'ok')
+    if args.details:
+        print('fixture', name, status, total, *rest[:-1])
+    expected = fallbacks.get(name, 'ok')
     if status != expected:
-        raise ValueError((name, expected, status))
+        unexpected.append((name, expected, status))
     if status != 'ok':
-        print('fallback', name, status)
+        print('fallback', name, status, total)
     counts[status] += 1
     key = name.split(':')[0], 'ok' if status == 'ok' else 'fallback'
     count, peak = peaks.get(key, (0, (-1,)))
     peaks[key] = count + 1, max(peak, (total, name, status, *rest[:-1]))
 print(counts)
-if counts != {'ok': 520, 'EmptyDiagram': 1, 'UnsupportedShape': 1}:
-    raise ValueError('Changed PNG coverage, inspect fallback records')
 print('family result count total id status graph raster output dimensions')
 for key, (count, peak) in sorted(peaks.items()):
     print(*key, count, *peak)
+if unexpected:
+    raise ValueError(unexpected)
+if counts != {'ok': 520, 'EmptyDiagram': 1, 'UnsupportedShape': 1}:
+    raise ValueError('Changed PNG coverage, inspect fallback records')
