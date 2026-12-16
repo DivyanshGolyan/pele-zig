@@ -44,10 +44,18 @@ fn header(body: []const u8) ![]const u8 {
 /// Writes UTF-8 SVG. On failure discard any partial output. The caller can
 /// impose independent budgets with a bounded scratch allocator and writer.
 pub fn render(scratch: std.mem.Allocator, source: []const u8, out: *std.Io.Writer) !Metadata {
+    return renderWithOptions(scratch, source, out, .{});
+}
+
+pub const Options = struct {
+    now_ms: ?i64 = null,
+};
+
+pub fn renderWithOptions(scratch: std.mem.Allocator, source: []const u8, out: *std.Io.Writer, options: Options) !Metadata {
     if (!std.unicode.utf8ValidateSlice(source)) return error.InvalidDiagram;
     var arena = std.heap.ArenaAllocator.init(scratch);
     defer arena.deinit();
-    var result = try renderInArena(arena.allocator(), source, out);
+    var result = try renderInArena(arena.allocator(), source, out, options);
     if (result.links.len > 0) {
         var retained = std.heap.ArenaAllocator.init(scratch);
         errdefer retained.deinit();
@@ -60,7 +68,7 @@ pub fn render(scratch: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     return result;
 }
 
-fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Writer) !Metadata {
+fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Writer, options: Options) !Metadata {
     const body = std.mem.trim(u8, source, " \n\r\t");
     const first = try header(body);
     var tokens = std.mem.tokenizeAny(u8, first, " \t;:");
@@ -82,6 +90,13 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     if (std.mem.eql(u8, kind, "sankey-beta")) return @import("sankey.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "kanban")) return @import("kanban.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "gitGraph")) return @import("git.zig").render(temp, body, out);
+    if (std.ascii.eqlIgnoreCase(kind, "gantt")) return @import("gantt.zig").render(temp, body, out, options.now_ms orelse return error.ClockRequired);
+    if (std.mem.eql(u8, kind, "cynefin-beta")) return @import("cynefin.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "venn-beta")) return @import("venn.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "xychart") or std.mem.eql(u8, kind, "xychart-beta")) return @import("xychart.zig").render(temp, body, out);
+    for ([_][]const u8{ "railroad-beta", "railroad-abnf-beta", "railroad-ebnf-beta", "railroad-peg-beta" }) |key| {
+        if (std.ascii.eqlIgnoreCase(kind, key)) return @import("railroad.zig").render(temp, body, out);
+    }
     var words = std.mem.tokenizeAny(u8, body, " \n\r\t;");
     const name = words.next() orelse return error.InvalidDiagram;
     if (std.mem.eql(u8, name, "info")) {
