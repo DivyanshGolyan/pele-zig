@@ -50,3 +50,24 @@ Each median equaled its minimum and maximum. Removing a 541,024-byte fixed compr
 After building the probe above, run `python3 tests/graph.py` with Python 3.10 or later. Each row gives the fixture name, input bytes, peak simultaneous bytes requested from the scratch allocator and serialized SVG length. A discarding writer counts output without retaining the SVG. The runner fixes the Gantt clock to match the differential suite, releases returned metadata and checks that no requested bytes remain live before processing the next input. Any failed conversion stops the run. Use the differential suite to check output correctness separately.
 
 This measures requested allocations including arena capacity and retained links. It excludes input, stack, allocator overhead, the writer and all raster work. A peak below a threshold does not guarantee that a fixed buffer of that size will suffice, since alignment, fragmentation and resize behavior can differ.
+
+## Unified PNG renderer at `a5e5fee`
+
+Run the build command above, followed by `python3 tests/graph.py`. Run `python3 tests/bench.py` once per argument from `light`, `dark`, `expanded` and `expanded-dark`. The inline ceiling is 800 × 400. Expanded uses 1600 × 800. Each run checks the same two explicit fallbacks, decodes the indexed PNGs and reports the largest simultaneous allocation per family. The renderer releases graph storage before rasterizing the in-memory SVG, so a graph column of zero at peak can mean the image stage set the peak after graph release. Use the separate graph probe for graph peaks.
+
+On the shared Apple M1 Pro host with Zig 0.17.1 ReleaseFast, all 522 SVGs rendered. Peak requested scratch across those inputs had a median of 7,878 bytes, nearest-rank p95 of 41,920 bytes and maximum of 124,976 bytes. 478 inputs used at most 32 KiB each. The synthetic 200-edge chain requested 287,222 graph bytes after allocating styles lazily and packing adjacency lists. It used 708,162 before the change at `998034c`. The chain falls back inline because text is subpixel. The expanded image is only five pixels tall and not useful for reading.
+
+| Mode | Successful previews | Largest simultaneous requested bytes | Chain p95 ms | Branch p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Inline light | 520 | 425,374 | 2.09 | 1.72 |
+| Inline dark | 520 | 425,398 | 2.10 | 1.75 |
+| Expanded light | 520 | 1,417,942 | 7.10 | 6.20 |
+| Expanded dark | 520 | 1,417,914 | 7.46 | 6.88 |
+
+Chain and branch here are the two small examples in the timed loop, with 186 measured samples per example per mode. Neither the full corpus nor the 200-edge stress case is included in those timings. The peak column covers successful conversions across the full corpus. The external-image flowchart and settings-only Gantt diagram return `UnsupportedShape` and `EmptyDiagram` respectively. Tests do not measure terminal residency, frame latency, cancellation, the process stack or overall RSS.
+
+### Compare native outputs
+
+Use Python 3.10 or later. Run `python3 tests/png.py > previews.json` on a reference host, then `python3 tests/png.py --reference previews.json` on the other host after copying the manifest. `--bin` selects another executable. This compares exact light and dark PNG digests and both fallback reasons. It checks repeatability, not visual fidelity.
+
+At `a5e5fee`, ReleaseSafe standalone executables on Apple Silicon macOS and in an offline Linux arm64 container matched all SVGs and metadata. The container ran both arm64 and emulated x86-64 statically linked musl binaries. All 520 inline PNG byte streams per theme and both fallback results matched across the three builds. Checks of packaged Rui on native Linux hardware remain separate.
