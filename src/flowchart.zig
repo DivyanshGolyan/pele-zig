@@ -70,12 +70,17 @@ pub const Node = struct {
     label: []const u8,
     shape: Shape = .rect,
     asset: ?*const @import("flow_asset.zig") = null,
+    parent: ?usize = null,
+    cluster: bool = false,
+    collapsed: bool = false,
+    direction: ?Direction = null,
 };
 pub const Marker = enum { none, point, circle, cross };
 pub const Stroke = enum { normal, dotted, thick, invisible };
 pub const Edge = struct {
     style: Style = .{},
     linear: bool = false,
+    minlen: usize = 1,
     from: usize,
     to: usize,
     label: []const u8 = "",
@@ -104,4 +109,6 @@ pub const Layout = struct {
     height: f64,
     boxes: []const Box,
     routes: []const []const Point,
+    labels: []const Point = &.{},
+    vertical: []const bool = &.{},
 };

@@ -1,6 +1,7 @@
 const std = @import("std");
 const Writer = std.Io.Writer;
 const flow = @import("flowchart.zig");
+const compound = @import("flow_compound_svg.zig");
 const svg = @import("svg.zig");
 const coords = svg.coords;
 const text = @import("flow_text.zig");
@@ -144,18 +145,18 @@ fn edges(out: *Writer, layout: flow.Layout) !void {
         try out.writeByte('"');
         try styles.attribute(out, edge.style.line);
         try out.writeByte('>');
-        try path(out, route, edge, down);
+        try path(out, route, edge, if (layout.vertical.len > 0) layout.vertical[i] else down);
         try out.writeAll("</g>");
     }
     if (opened) try out.writeAll("</g>");
     var labels = false;
     for (graph.edges, layout.routes, 0..) |edge, route, i| {
         if (edge.label.len == 0) continue;
-        if (route.len != 4) return error.UnsupportedSyntax;
+        if (layout.labels.len == 0 and route.len != 4) return error.UnsupportedSyntax;
         if (!labels) try out.writeAll("<g class=\"pele-edge-labels\" font-size=\"14\">");
         labels = true;
-        const x = (route[1].x + route[2].x) / 2;
-        const y = (route[1].y + route[2].y) / 2;
+        const x = if (layout.labels.len > 0) layout.labels[i].x else (route[1].x + route[2].x) / 2;
+        const y = if (layout.labels.len > 0) layout.labels[i].y else (route[1].y + route[2].y) / 2;
         const label = text.measure(edge.label, 14);
         const width = label.w + 8;
         try out.writeAll("<g class=\"pele-edge-label\" data-id=\"");
@@ -190,9 +191,13 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
         try svg.escape(out, title);
         try out.writeAll("</tspan></text>");
     }
+    try compound.clusters(out, layout, false);
     try edges(out, layout);
+    try compound.clusters(out, layout, true);
     if (nodes.len != 0) try out.writeAll("<g class=\"pele-nodes\">");
+    try compound.collapsed(out, layout);
     for (nodes, layout.boxes) |node, box| {
+        if (node.cluster or (node.parent != null and box.width == 0 and box.height == 0)) continue;
         try out.print("<g class=\"pele-node pele-shape-{s}", .{if (node.asset) |asset| asset.class() else shapeName(node.shape)});
         for (node.style.classes.items) |name| {
             try out.writeByte(' ');

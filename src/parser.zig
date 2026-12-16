@@ -47,8 +47,10 @@ pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
     while (true) {
         p.skipLines();
         if (p.rest.len == 0) break;
+        if (try p.clusterStatement()) continue;
         if (!p.eat(";")) try p.statement();
     }
+    if (p.parent != null) return error.InvalidDiagram;
     for (p.nodes.items) |*node| try p.sheet.resolve(allocator, &node.style, true);
     for (p.edges.items) |*edge| try p.sheet.resolve(allocator, &edge.style, false);
     const decode = @import("hierarchy_text.zig").decode;
@@ -64,6 +66,45 @@ const Parser = struct {
     ids: std.StringHashMapUnmanaged(usize) = .empty,
     nodes: std.ArrayList(flow.Node) = .empty,
     edges: std.ArrayList(flow.Edge) = .empty,
+
+    parent: ?usize = null,
+
+    fn clusterStatement(p: *Parser) !bool {
+        const word = p.rest[0 .. mem.findAny(u8, p.rest, whitespace ++ ";") orelse p.rest.len];
+        if (mem.eql(u8, word, "end")) {
+            const id = p.parent orelse return error.UnsupportedSyntax;
+            p.parent = p.nodes.items[id].parent;
+            p.rest = p.rest[word.len..];
+            return true;
+        }
+        if (p.parent != null and mem.eql(u8, word, "direction")) {
+            p.rest = p.rest[word.len..];
+            p.skip(horizontal);
+            p.nodes.items[p.parent.?].direction = try directionOf(p.until(whitespace ++ ";"));
+            return true;
+        }
+        if (!mem.eql(u8, word, "subgraph")) return false;
+        p.rest = p.rest[word.len..];
+        const header_text = mem.trim(u8, p.until(";\n"), horizontal);
+        var id = header_text;
+        var title = header_text;
+        if (mem.findScalar(u8, header_text, '[')) |open| {
+            if (header_text[header_text.len - 1] != ']') return error.InvalidDiagram;
+            id = mem.trimEnd(u8, header_text[0..open], horizontal);
+            title = mem.trim(u8, header_text[open + 1 .. header_text.len - 1], horizontal);
+        }
+        id = mem.trim(u8, id, "\"`");
+        title = mem.trim(u8, title, "\"");
+        if (id.len == 0) return error.InvalidDiagram;
+        const index = try p.intern(id);
+        const node = &p.nodes.items[index];
+        if (node.cluster) return error.InvalidDiagram;
+        node.cluster = true;
+        node.label = title;
+        node.parent = p.parent;
+        p.parent = index;
+        return true;
+    }
 
     fn starts(p: *Parser, prefix: Text) bool {
         return mem.startsWith(u8, p.rest, prefix);
@@ -103,6 +144,10 @@ const Parser = struct {
         const dir = p.until(whitespace ++ ";");
         p.skip(horizontal);
         if (p.rest.len != 0 and !p.eat("\n") and !p.eat(";")) return error.InvalidDiagram;
+        return directionOf(dir);
+    }
+
+    fn directionOf(dir: Text) !flow.Direction {
         if (matches(dir, &.{ "TD", "TB", "v" })) return .top_down;
         if (matches(dir, &.{ "BT", "^" })) return .bottom_up;
         if (matches(dir, &.{ "LR", ">" })) return .left_right;
@@ -127,7 +172,7 @@ const Parser = struct {
             if (from.len > (max_edges - p.edges.items.len) / to.len) return error.LimitExceeded;
             try p.edges.ensureUnusedCapacity(p.allocator, from.len * to.len);
             for (from) |a| {
-                for (to) |b| p.edges.appendAssumeCapacity(.{ .from = a, .to = b, .label = link.label, .id = link.id, .stroke = link.stroke, .start = link.start, .end = link.end });
+                for (to) |b| p.edges.appendAssumeCapacity(.{ .from = a, .to = b, .minlen = link.minlen, .label = link.label, .id = link.id, .stroke = link.stroke, .start = link.start, .end = link.end });
             }
             from = to;
         }
@@ -147,6 +192,17 @@ const Parser = struct {
         }
     }
 
+    fn intern(p: *Parser, id: Text) !usize {
+        const index = p.ids.get(id) orelse blk: {
+            const i = p.nodes.items.len;
+            if (i == max_nodes) return error.LimitExceeded;
+            try p.ids.put(p.allocator, id, i);
+            try p.nodes.append(p.allocator, .{ .id = id, .label = id });
+            break :blk i;
+        };
+        return index;
+    }
+
     fn vertex(p: *Parser) !usize {
         const input = p.rest;
         while (p.rest.len > 0) {
@@ -162,13 +218,8 @@ const Parser = struct {
         };
         if (matches(id, &reserved) or mem.startsWith(u8, id, "%%")) return error.UnsupportedSyntax;
         if (id.len == 0) return error.InvalidDiagram;
-        const index = p.ids.get(id) orelse blk: {
-            const i = p.nodes.items.len;
-            if (i == max_nodes) return error.LimitExceeded;
-            try p.ids.put(p.allocator, id, i);
-            try p.nodes.append(p.allocator, .{ .id = id, .label = id });
-            break :blk i;
-        };
+        const index = try p.intern(id);
+        if (p.parent != null and !p.nodes.items[index].cluster) p.nodes.items[index].parent = p.parent;
         const node = &p.nodes.items[index];
         if (p.eat("(-")) {
             node.shape = .ellipse;
@@ -244,6 +295,8 @@ const Parser = struct {
             if (has_value and value.len != 0) {
                 if (mem.eql(u8, key, "shape")) {
                     node.shape = @import("flow_shapes.zig").lookup(value) orelse return error.UnsupportedSyntax;
+                } else if (node.cluster and mem.eql(u8, key, "view") and mem.eql(u8, value, "collapsed")) {
+                    node.collapsed = true;
                 } else if (mem.eql(u8, key, "label")) {
                     if (mem.findAny(u8, value, "\n") != null or mem.find(u8, value, "<br") != null) return error.UnsupportedSyntax;
                     labelled.* = true;
@@ -346,6 +399,11 @@ const Parser = struct {
             }
             if (!p.eat(closer)) return error.InvalidDiagram;
         }
+        while (p.starts("--") or p.starts("->")) {
+            p.rest = p.rest[1..];
+            link.minlen += 1;
+            if (link.minlen > max_nodes) return error.LimitExceeded;
+        }
         link.end = if (p.eat(">")) .point else if (p.eat("x")) .cross else if (p.eat("o")) .circle else blk: {
             if (!p.eat(if (link.stroke == .thick) "=" else "-")) return error.InvalidDiagram;
             if (p.starts("-") or p.starts(">") or p.starts("x") or p.starts("o")) return error.UnsupportedSyntax;
@@ -413,7 +471,7 @@ test "malformed diagrams and unrepresentable syntax have distinct errors" {
     inline for (.{ "A[unclosed", "A[]", "A -->", "A-->|oops", "A[\"bad]", "A -- --> B", "A((x)", "A & " }) |body| {
         try std.testing.expectError(error.InvalidDiagram, parse(arena.allocator(), "graph TD\n" ++ body));
     }
-    inline for (.{ "subgraph one\nA\nend", "A ----> B", "A--hello-->B", "A@{ shape: unknown }", "A:::" }) |body| {
+    inline for (.{ "A--hello-->B", "A@{ shape: unknown }", "A:::" }) |body| {
         try std.testing.expectError(error.UnsupportedSyntax, parse(arena.allocator(), "graph TD\n" ++ body));
     }
 }

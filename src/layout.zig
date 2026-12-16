@@ -3,7 +3,7 @@ const f = @import("flowchart.zig");
 const metrics = @import("metrics.zig");
 const Allocator = std.mem.Allocator;
 
-const measure = @import("flow_text.zig").measure;
+pub const measure = @import("flow_text.zig").measure;
 const shapes = @import("flow_shapes.zig");
 pub fn nodeSize(node: f.Node) shapes.Size {
     const text = @import("flow_text.zig").measureStyled(node.label, node.style.size, node.style.font);
@@ -168,13 +168,18 @@ const Projection = struct {
 
 pub fn layout(allocator: Allocator, graph: f.Graph) !f.Layout {
     if (graph.nodes.len == 0) return error.InvalidDiagram;
+    for (graph.nodes) |node| if (node.cluster) return @import("flow_compound.zig").layout(allocator, graph);
+    for (graph.edges) |edge| if (edge.minlen > 1) return @import("flow_compound.zig").layout(allocator, graph);
     const sideways = graph.direction == .left_right or graph.direction == .right_left;
     const vs = try allocator.alloc(Vertex, graph.nodes.len);
     for (graph.nodes, vs) |node, *v| {
         const size = nodeSize(node);
         v.* = .{ .shape = node.shape, .cross = if (sideways) size.h else size.w, .along = if (sideways) size.w else size.h };
     }
-    const ranks = try assignRanks(allocator, vs, graph.edges);
+    const ranks = assignRanks(allocator, vs, graph.edges) catch |err| switch (err) {
+        error.UnsupportedSyntax => return @import("flow_compound.zig").layout(allocator, graph),
+        else => return err,
+    };
     position(ranks, vs, graph.edges);
     var low = std.math.inf(f64);
     var high = -low;
@@ -301,5 +306,6 @@ test "isolated nodes and invalid input" {
     graph.edges = &.{.{ .from = 0, .to = 3 }};
     try std.testing.expectError(error.InvalidDiagram, layout(arena.allocator(), graph));
     graph.edges = &.{ .{ .from = 0, .to = 1 }, .{ .from = 1, .to = 0 } };
-    try std.testing.expectError(error.UnsupportedSyntax, layout(arena.allocator(), graph));
+    const cycle = try layout(arena.allocator(), graph);
+    try std.testing.expect(cycle.routes[1][0].y > cycle.routes[1][1].y);
 }
