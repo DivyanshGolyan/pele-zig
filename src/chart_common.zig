@@ -50,13 +50,67 @@ pub fn quoted(a: std.mem.Allocator, s: *Text) !Text {
     return error.UnsupportedSyntax;
 }
 pub fn number(s: Text) !f64 {
-    if (s.len == 0 or s.len > 320) return error.UnsupportedSyntax;
+    if (s.len == 0 or s.len > 320 or s[0] == '.' or s[s.len - 1] == '.' or std.mem.startsWith(u8, s, "-.")) return error.UnsupportedSyntax;
     for (s, 0..) |ch, i| if (!std.ascii.isDigit(ch) and ch != '.' and !(i == 0 and ch == '-')) return error.UnsupportedSyntax;
     const v = std.fmt.parseFloat(f64, s) catch return error.UnsupportedSyntax;
     if (!std.math.isFinite(v)) return error.UnsupportedSyntax;
     return v;
 }
+fn single(a: std.mem.Allocator, raw: Text) !Text {
+    const s = trim(raw[0 .. std.mem.find(u8, raw, "%%") orelse raw.len]);
+    var words = std.mem.tokenizeAny(u8, s, " \t");
+    var result: std.ArrayList(u8) = .empty;
+    while (words.next()) |part| {
+        if (result.items.len > 0) try result.append(a, ' ');
+        try result.appendSlice(a, part);
+    }
+    return decode(a, result.items);
+}
+fn entity(name: Text, numeric: bool) ?u21 {
+    if (numeric) {
+        const cp = std.fmt.parseInt(u21, name, 10) catch return null;
+        if (cp == 0 or cp > 0x10ffff or (cp >= 0xd800 and cp <= 0xdfff)) return null;
+        return cp;
+    }
+    for ([_]Text{ "amp", "lt", "gt", "quot", "apos", "nbsp", "copy", "reg", "ndash", "mdash", "hellip" }, [_]u21{ '&', '<', '>', '"', 39, 160, 169, 174, 8211, 8212, 8230 }) |key, cp| if (eq(key, name)) return cp;
+    return null;
+}
+pub fn decode(a: std.mem.Allocator, s: Text) !Text {
+    if (std.mem.findAny(u8, s, "&#") == null) return s;
+    var result: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < s.len) {
+        const marker = s[i];
+        i += 1;
+        if (marker != '&' and marker != '#') {
+            try result.append(a, marker);
+            continue;
+        }
+        var end = i;
+        var numeric = marker == '#';
+        while (end < s.len and (std.ascii.isAlphanumeric(s[end]) or s[end] == '_')) : (end += 1) {
+            numeric = numeric and std.ascii.isDigit(s[end]);
+        }
+        if (end == i or end == s.len or s[end] != ';') {
+            try result.append(a, marker);
+            continue;
+        }
+        // Mermaid expands #name; before decoding entities, even after an ampersand.
+        if (entity(s[i..end], numeric)) |cp| {
+            var buf: [4]u8 = undefined;
+            const n = std.unicode.utf8Encode(cp, &buf) catch return error.UnsupportedSyntax;
+            try result.appendSlice(a, buf[0..n]);
+        } else {
+            try result.append(a, '&');
+            if (numeric) try result.append(a, '#');
+            try result.appendSlice(a, s[i .. end + 1]);
+        }
+        i = end + 1;
+    }
+    return result.items;
+}
 pub const Input = struct {
+    allocator: std.mem.Allocator,
     body: Text,
     pending: Text = "",
     title: Text = "",
@@ -66,7 +120,7 @@ pub const Input = struct {
     colors: [8]Text = @splat(""),
     pub fn init(a: std.mem.Allocator, source: Text, kind: Text) !Input {
         if (source.len > 1024 * 1024) return error.UnsupportedSyntax;
-        var in = Input{ .body = source };
+        var in = Input{ .body = source, .allocator = a };
         if (std.mem.startsWith(u8, source, "---")) {
             _ = in.line();
             var section: Text = "";
@@ -92,7 +146,7 @@ pub const Input = struct {
                     continue;
                 }
                 if (eq(section, kind)) try in.options.put(a, key, val);
-                if (eq(section, "themeVariables")) {
+                if (!eq(kind, "packet") and eq(section, "themeVariables")) {
                     const prefix: Text = if (eq(kind, "pie")) "pie" else "cScale";
                     var tail = key;
                     if (!take(&tail, prefix)) continue;
@@ -105,10 +159,11 @@ pub const Input = struct {
                 }
             }
         }
-        const header = in.next() orelse return error.UnsupportedSyntax;
+        const header = try in.next() orelse return error.UnsupportedSyntax;
         var rest = header;
         if (!take(&rest, kind)) return error.UnsupportedSyntax;
-        if (!eq(kind, "pie")) _ = take(&rest, "-beta");
+        if (eq(kind, "radar") and !take(&rest, "-beta")) return error.UnsupportedSyntax;
+        if (eq(kind, "packet")) _ = take(&rest, "-beta");
         if (eq(kind, "radar")) _ = take(&rest, ":");
         in.pending = rest;
         return in;
@@ -125,20 +180,42 @@ pub const Input = struct {
         in.body = s[@min(s.len, end + 1)..];
         return s[0..end];
     }
-    pub fn next(in: *Input) ?Text {
+    pub fn next(in: *Input) !?Text {
+        const a = in.allocator;
         while (in.line()) |raw| {
             var s = trim(raw);
             if (s.len == 0 or std.mem.startsWith(u8, s, "%%")) continue;
-            if (take(&s, "title")) {
-                if (s.len > 0) in.title = s;
+            if (std.mem.startsWith(u8, s, "title") and (s.len == 5 or std.ascii.isWhitespace(s[5]))) {
+                const title = try single(a, s[5..]);
+                if (title.len > 0) in.title = title;
                 continue;
             }
-            if (take(&s, "accTitle:")) {
-                in.acc = s;
+            if (take(&s, "accTitle")) {
+                if (!take(&s, ":")) return error.UnsupportedSyntax;
+                in.acc = try single(a, s);
                 continue;
             }
-            if (take(&s, "accDescr:")) {
-                in.desc = s;
+            if (take(&s, "accDescr")) {
+                if (take(&s, ":")) {
+                    in.desc = try single(a, s);
+                    continue;
+                }
+                if (!take(&s, "{")) return error.UnsupportedSyntax;
+                var desc: std.ArrayList(u8) = .empty;
+                while (true) {
+                    const end = std.mem.findScalar(u8, s, '}');
+                    const lineText = try single(a, s[0 .. end orelse s.len]);
+                    if (lineText.len > 0) {
+                        if (desc.items.len > 0) try desc.append(a, '\n');
+                        try desc.appendSlice(a, lineText);
+                    }
+                    if (end) |idx| {
+                        if (trim(s[idx + 1 ..]).len > 0) return error.UnsupportedSyntax;
+                        break;
+                    }
+                    s = in.line() orelse return error.UnsupportedSyntax;
+                }
+                in.desc = desc.items;
                 continue;
             }
             return s;
@@ -205,4 +282,11 @@ pub fn legend(out: *W, id: Text, text: Text, i: usize, x: f64, y: f64, radar: bo
     try out.writeAll("\"/>");
     try label(out, text, x + 20 + width(text, 14, 0) / 2, y);
     try out.writeAll("</g>");
+}
+
+test "Mermaid codes expand before HTML entities and remain single-pass" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const actual = try decode(arena.allocator(), "#65; &amp;lt; &#x41; #128640;");
+    try std.testing.expectEqualStrings("A &lt; &&x41; 🚀", actual);
 }

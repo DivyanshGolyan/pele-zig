@@ -5,6 +5,19 @@ const Text = c.Text;
 const W = std.Io.Writer;
 const pi = std.math.pi;
 const Slice = struct { id: Text, text: Text, value: f64, start: f64 = 0, end: f64 = 0, pct: Text = "", outside: bool = false, x: f64 = 0, y: f64 = 0 };
+fn linear(v: f64) f64 {
+    return if (v <= 0.04045) v / 12.92 else std.math.pow(f64, (v + 0.055) / 1.055, 2.4);
+}
+fn ink(out: *W, color: Text) !void {
+    const n = (color.len - 1) / 3;
+    var luminance: f64 = 0;
+    for ([_]f64{ 0.2126, 0.7152, 0.0722 }, 0..) |weight, i| {
+        const channel = std.fmt.parseInt(u8, color[1 + i * n .. 1 + (i + 1) * n], 16) catch return error.UnsupportedSyntax;
+        luminance += weight * linear(c.f(channel) / @as(f64, if (n == 1) 15 else 255));
+    }
+    const threshold = @sqrt(1.05 * (linear(31.0 / 255.0) + 0.05)) - 0.05;
+    try out.writeAll(if (luminance > threshold) " fill=\"var(--pele-fg-on-light,#1f1f1f)\"" else " fill=\"var(--pele-fg-on-dark,#fff)\"");
+}
 fn ring(out: *W, r: f64, sweep: comptime_int) !void {
     try svg.coords(out, "M0,#A#,# 0 1 # 0,#A#,# 0 1 # 0,#Z", .{ -r, r, r, sweep, r, r, r, sweep, -r });
 }
@@ -35,14 +48,15 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     var sum: f64 = 0;
     var lw: f64 = 0;
-    while (in.next()) |line| {
+    while (try in.next()) |line| {
         var t = line;
-        const id = try c.quoted(a, &t);
+        const raw = try c.quoted(a, &t);
         if (!c.take(&t, ":")) return error.UnsupportedSyntax;
         const value = try c.number(c.trim(t[0 .. std.mem.find(u8, t, "%%") orelse t.len]));
         if (value < 0 or list.items.len >= 10000) return error.UnsupportedSyntax;
-        if ((try seen.getOrPut(a, id)).found_existing) continue;
-        const text = if (show) try std.fmt.allocPrint(a, "{s} [{d}]", .{ id, value }) else id;
+        if ((try seen.getOrPut(a, raw)).found_existing) continue;
+        const id = try c.decode(a, raw);
+        const text = c.trim(if (show) try std.fmt.allocPrint(a, "{s} [{d}]", .{ id, value }) else id);
         lw = @max(lw, 20 + c.width(text, 14, 0));
         sum += value;
         try list.append(a, .{ .id = id, .value = value, .text = text });
@@ -113,14 +127,16 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
     try out.writeAll("</g>");
     for ([_]bool{ false, true }) |outside| {
         var open = false;
-        for (slices) |s| {
+        for (slices, 0..) |s, i| {
             if (s.pct.len == 0 or s.outside != outside) continue;
             if (!open) {
                 try svg.coords(out, "<g class=\"pele-slice-labels\" transform=\"translate(#,#)\" font-size=\"14\" text-anchor=\"middle\"", .{ cx, cy });
                 try out.writeAll(if (outside) ">" else " fill=\"var(--_bg)\">");
                 open = true;
             }
-            try svg.coords(out, "<text x=\"#\" y=\"#\">", .{ s.x, s.y + 4.9 });
+            try svg.coords(out, "<text x=\"#\" y=\"#\"", .{ s.x, s.y + 4.9 });
+            if (!outside and in.colors[i % 8].len > 0) try ink(out, in.colors[i % 8]);
+            try out.writeByte('>');
             try out.print("{s}</text>", .{s.pct});
         }
         if (open) try out.writeAll("</g>");

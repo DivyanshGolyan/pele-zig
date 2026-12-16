@@ -24,7 +24,7 @@ fn word(s: *Text) !Text {
 fn named(a: std.mem.Allocator, s: *Text) !Name {
     const id = try word(s);
     if (!c.take(s, "[")) return .{ .id = id, .label = id };
-    const label = try c.quoted(a, s);
+    const label = c.trim(try c.decode(a, try c.quoted(a, s)));
     if (!c.take(s, "]")) return error.UnsupportedSyntax;
     return .{ .id = id, .label = label };
 }
@@ -36,7 +36,7 @@ fn value(s: *Text) !f64 {
     return v;
 }
 fn resumeLine(in: *c.Input, s: *Text) !void {
-    if (s.len == 0 or std.mem.startsWith(u8, s.*, "%%")) s.* = in.next() orelse return error.UnsupportedSyntax;
+    if (s.len == 0 or std.mem.startsWith(u8, s.*, "%%")) s.* = try in.next() orelse return error.UnsupportedSyntax;
 }
 const Model = struct {
     axes: std.ArrayList(Axis) = .empty,
@@ -49,7 +49,7 @@ const Model = struct {
     fn parse(a: std.mem.Allocator, in: *c.Input) !Model {
         var model = Model{};
         var entries: usize = 0;
-        while (in.next()) |line| {
+        while (try in.next()) |line| {
             var s = line;
             while (s.len > 0 and !std.mem.startsWith(u8, s, "%%")) {
                 const key = try word(&s);

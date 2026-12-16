@@ -52,11 +52,11 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
     var fields: std.ArrayList(Field) = .empty;
     var next: usize = 0;
     var budget: usize = 4 * 1024 * 1024;
-    while (in.next()) |line| {
+    while (try in.next()) |line| {
         const colon = std.mem.findScalar(u8, line, ':') orelse return error.UnsupportedSyntax;
         var range = c.trim(line[0..colon]);
         var rest = c.trim(line[colon + 1 ..]);
-        const label = c.trim(try c.quoted(a, &rest));
+        const label = c.trim(try c.decode(a, try c.quoted(a, &rest)));
         if (rest.len > 0 and !std.mem.startsWith(u8, rest, "%%")) return error.UnsupportedSyntax;
         const stop = if (c.take(&range, "+")) next + try integer(range) else blk: {
             const dash = std.mem.findScalar(u8, range, '-') orelse range.len;
