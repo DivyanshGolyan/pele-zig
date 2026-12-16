@@ -33,6 +33,14 @@ Two forwarding allocators update a shared snapshot on successful allocation, res
 
 One pass over 522 fixtures yielded 15 successes and 99 fallbacks in flowchart. All 408 fixtures in the other 32 families fell back at zero requested bytes. The script prints each family separately. Errors totaled 489 UnsupportedSyntax, 17 UnsupportedShape and one UnsupportedText. Fallback means a native error. No alternate renderer ran. The separate stress case reached layout but failed the text scale check before canvas allocation.
 
-## Memory changes worth testing
+## Growable PNG destination
 
-At 674 × 400 the indexed plane needs 270,000 bytes. The 541,024-byte fixed compression destination and 65,536-byte window coexist with it. Try a growable compressed buffer with room for PNG framing to avoid the fixed reservation and final copy. Track transient growth and returned capacity when remeasuring. For tighter limits, rasterize horizontal bands into a streaming encoder and check seams and drawing order. For long chains, separate temporary layout storage from retained graph data and measure arena growth before changing the raster budget.
+Measured again on the same host with Zig 0.17.1 ReleaseFast. Compared the encoder at `cc57b64` with a growable buffer that includes the PNG header and trailer. Six alternating runs per version used the 522 fixtures plus chain and branch. All statuses and successful PNG bytes matched across runs. The corpus had 17 successful PNGs and 505 fallbacks on both sides. The two extra examples both succeeded.
+
+| Peak requested heap in bytes | Fixed | Growing |
+| --- | ---: | ---: |
+| Chain | 440,863 | 196,459 |
+| Branch | 494,421 | 214,707 |
+| Largest successful corpus render | 887,268 | 348,393 |
+
+Each median equaled its minimum and maximum. Removing a 541,024-byte fixed compression allocation on the largest success accounts for most of that change. The current probe reports peak live requests, splitting out the final PNG length for comparison. The remainder includes unused output capacity, temporary growth and any overlap. These totals exclude the stack, RSS, terminal memory and transport. The comparison does not establish a speedup.

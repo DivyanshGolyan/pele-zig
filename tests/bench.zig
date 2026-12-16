@@ -14,8 +14,6 @@ const Bytes = struct {
 const Meter = struct {
     live: Bytes = .{},
     peak: Bytes = .{},
-    last_image: ?[*]u8 = null,
-    at_peak: ?[*]u8 = null,
 };
 
 const Channel = struct {
@@ -26,14 +24,12 @@ const Channel = struct {
     fn allocator(c: *Channel) Allocator {
         return .{ .ptr = c, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
     }
-    fn update(c: *Channel, old: usize, new: usize, ptr: [*]u8) void {
+    fn update(c: *Channel, old: usize, new: usize, _: [*]u8) void {
         const m = c.meter;
         const live = if (c.image) &m.live.image else &m.live.graph;
         live.* = live.* - old + new;
-        if (c.image and new != 0) m.last_image = ptr;
         if (m.live.total() > m.peak.total()) {
             m.peak = m.live;
-            m.at_peak = m.last_image;
         }
     }
     fn alloc(ctx: *anyopaque, len: usize, a: Alignment, ra: usize) ?[*]u8 {
@@ -81,8 +77,8 @@ pub fn main(init: std.process.Init) !void {
             try w.print("{s} {d} {d} 0\n", .{ @errorName(err), m.peak.graph, m.peak.image });
             continue;
         };
-        // raster.png allocates its exact-size result last, before freeing any buffers.
-        if (m.live.graph != 0 or m.live.image != png.len or m.at_peak != png.ptr or m.last_image != png.ptr or m.peak.image < png.len) return error.UnexpectedAllocationOrder;
+        // Report the final PNG size separately from peak image bytes less that size.
+        if (m.live.graph != 0 or m.live.image != png.len or m.peak.image < png.len) return error.UnexpectedAllocationOrder;
         try w.print("ok {d} {d} {d}", .{ m.peak.graph, m.peak.image - png.len, png.len });
         if (record[0] == 'T') {
             for (0..36) |i| {

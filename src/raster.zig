@@ -139,26 +139,31 @@ fn png(allocator: Allocator, c: Canvas, theme: Theme) Error![]u8 {
     const flate = std.compress.flate;
     const window = try allocator.alloc(u8, flate.max_window_len);
     defer allocator.free(window);
-    const scratch = try allocator.alloc(u8, c.data.len * 2 + 1024);
-    defer allocator.free(scratch);
-    var output = std.Io.Writer.fixed(scratch);
-    var compressor = flate.Compress.init(&output, window, .zlib, .fastest) catch return error.OutOfMemory;
-    compressor.writer.writeAll(c.data) catch return error.OutOfMemory;
-    compressor.finish() catch return error.OutOfMemory;
-    const compressed = output.buffered();
     var header: [13]u8 = @splat(0);
     std.mem.writeInt(u32, header[0..4], @intCast(c.width), .big);
     std.mem.writeInt(u32, header[4..8], @intCast(c.height), .big);
     header[8] = 8;
     header[9] = 3;
     const colors = palette(theme);
-    const result = try allocator.alloc(u8, 8 + 4 * 12 + header.len + colors.len + compressed.len);
-    @memcpy(result[0..8], "\x89PNG\r\n\x1a\n");
-    var rest = chunk(result[8..], "IHDR", &header);
-    rest = chunk(rest, "PLTE", &colors);
-    rest = chunk(rest, "IDAT", compressed);
-    _ = chunk(rest, "IEND", "");
-    return result;
+    var output = try std.Io.Writer.Allocating.initCapacity(allocator, 4096);
+    defer output.deinit();
+    const w = &output.writer;
+    const prefix = w.writableArray(8 + 2 * 12 + 13 + 576 + 8) catch return error.OutOfMemory;
+    @memcpy(prefix[0..8], "\x89PNG\r\n\x1a\n");
+    const after_header = chunk(prefix[8..], "IHDR", &header);
+    const idat = chunk(after_header, "PLTE", &colors);
+    @memcpy(idat[4..8], "IDAT");
+    const start = w.end;
+    var compressor = flate.Compress.init(w, window, .zlib, .fastest) catch return error.OutOfMemory;
+    compressor.writer.writeAll(c.data) catch return error.OutOfMemory;
+    compressor.finish() catch return error.OutOfMemory;
+    const end = w.end;
+    _ = w.writableArray(16) catch return error.OutOfMemory;
+    const result = output.written();
+    std.mem.writeInt(u32, result[start - 8 ..][0..4], @intCast(end - start), .big);
+    std.mem.writeInt(u32, result[end..][0..4], std.hash.Crc32.hash(result[start - 4 .. end]), .big);
+    _ = chunk(result[end + 4 ..], "IEND", "");
+    return output.toOwnedSlice();
 }
 
 /// Caller owns the complete PNG. The indexed plane includes one filter byte per row.
