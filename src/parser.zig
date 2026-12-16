@@ -272,7 +272,7 @@ const Parser = struct {
         if (p.rest.len < 2 or p.rest[1] != end or mem.findScalar(u8, prefixes, p.rest[0]) == null) return error.InvalidDiagram;
         const prefix = p.rest[0];
         p.rest = p.rest[2..];
-        return .{ .text = try plain(text), .prefix = prefix };
+        return .{ .text = try p.plain(text), .prefix = prefix };
     }
 
     fn properties(p: *Parser, node: *flow.Node) !void {
@@ -354,13 +354,27 @@ const Parser = struct {
     fn label(p: *Parser, close: Text) !Text {
         const text = if (p.starts("\"")) try p.quoted() else p.until("[](){}|\"");
         if (text.len == 0 or !p.eat(close)) return error.InvalidDiagram;
-        return plain(text);
+        return p.plain(text);
     }
 
-    fn plain(text: Text) !Text {
+    fn plain(p: *Parser, text: Text) !Text {
         if (@import("flow_text.zig").markdown(text)) return text;
-        if (mem.findAny(u8, text, "<\n") != null) return error.UnsupportedSyntax;
-        return mem.trim(u8, text, whitespace);
+        var rest = mem.trim(u8, text, whitespace);
+        if (mem.findScalar(u8, rest, '<') == null) return rest;
+        var lines: std.ArrayList(u8) = .empty;
+        while (mem.findScalar(u8, rest, '<')) |i| {
+            try lines.appendSlice(p.allocator, rest[0..i]);
+            rest = rest[i..];
+            for ([_]Text{ "<br>", "<br/>", "<br />" }) |tag| {
+                if (std.ascii.startsWithIgnoreCase(rest, tag)) {
+                    try lines.append(p.allocator, '\n');
+                    rest = rest[tag.len..];
+                    break;
+                }
+            } else return error.UnsupportedSyntax;
+        }
+        try lines.appendSlice(p.allocator, rest);
+        return lines.items;
     }
 
     fn edge(p: *Parser) !flow.Edge {
@@ -392,14 +406,14 @@ const Parser = struct {
             inline_text = true;
             p.skip(whitespace);
             if (p.starts("\"")) {
-                link.label = try plain(try p.quoted());
+                link.label = try p.plain(try p.quoted());
                 p.skip(whitespace);
             } else {
                 const end = mem.find(u8, p.rest, closer) orelse return error.InvalidDiagram;
                 if (end == 0) return error.InvalidDiagram;
                 if (mem.findScalar(u8, "xo<", p.rest[end - 1]) != null) return error.UnsupportedSyntax;
                 if (mem.findScalar(u8, p.rest[0..end], '"') != null) return error.UnsupportedSyntax;
-                link.label = try plain(p.rest[0..end]);
+                link.label = try p.plain(p.rest[0..end]);
                 p.rest = p.rest[end..];
             }
             if (!p.eat(closer)) return error.InvalidDiagram;

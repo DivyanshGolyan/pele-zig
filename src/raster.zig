@@ -81,13 +81,8 @@ test "decoded dark preview contains node text and an arrowhead wider than the sh
     const a = std.testing.allocator;
     const bytes = try renderPng(a, a, sample, .{ .theme = .dark, .max_width = 320 });
     defer a.free(bytes);
-    const offset = 8 + (12 + 13) + 12 + std.mem.readInt(u32, bytes[33..37], .big);
-    const len = std.mem.readInt(u32, bytes[offset..][0..4], .big);
-    var input = std.Io.Reader.fixed(bytes[offset + 8 ..][0..len]);
-    var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var decoder = std.compress.flate.Decompress.init(&input, .zlib, &window);
     var pixels: [321 * 128]u8 = undefined;
-    try decoder.reader.readSliceAll(&pixels);
+    try decodePixels(bytes, &pixels);
     const center = pixels[64 * 321 + 1 ..][0..320];
     try std.testing.expect(center[36] != 0);
     try std.testing.expect(!std.mem.allEqual(u8, center[52..76], center[36]));
@@ -121,4 +116,45 @@ test "PNG host colors and fixed-width labels are scoped to the render" {
     defer a.free(plain);
     try std.testing.expect(!std.mem.eql(u8, plain[16..24], narrow[16..24]));
     try std.testing.expect(!std.mem.eql(u8, plain[41..44], narrow[41..44]));
+}
+
+fn decodePixels(bytes: []const u8, pixels: []u8) !void {
+    const offset = 8 + (12 + 13) + 12 + std.mem.readInt(u32, bytes[33..37], .big);
+    const len = std.mem.readInt(u32, bytes[offset..][0..4], .big);
+    var input = std.Io.Reader.fixed(bytes[offset + 8 ..][0..len]);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var decoder = std.compress.flate.Decompress.init(&input, .zlib, &window);
+    try decoder.reader.readSliceAll(pixels);
+}
+
+test "monospace PNG centers both lines of a plain flowchart label" {
+    const a = std.testing.allocator;
+    const options = Options{ .monospace = true, .max_width = 320, .max_height = 240 };
+    const bytes = try renderPng(a, a, "graph TD\nA[Load<br/>OK]", options);
+    defer a.free(bytes);
+    const newline = try renderPng(a, a, "graph TD\nA[\"Load\nOK\"]", options);
+    defer a.free(newline);
+    try std.testing.expectEqualSlices(u8, bytes, newline);
+    const w: usize = std.mem.readInt(u32, bytes[16..20], .big);
+    const h: usize = std.mem.readInt(u32, bytes[20..24], .big);
+    const pixels = try a.alloc(u8, (w + 1) * h);
+    defer a.free(pixels);
+    try decodePixels(bytes, pixels);
+    var extents: [2]usize = undefined;
+    for (0..2) |line| {
+        var left = w;
+        var right: usize = 0;
+        for (line * h / 2..(line + 1) * h / 2) |y| {
+            const row = pixels[y * (w + 1) + 1 ..][0..w];
+            for (row, 0..) |color, x| {
+                if (color != 1) continue;
+                left = @min(left, x);
+                right = @max(right, x);
+            }
+        }
+        try std.testing.expect(left < w / 2 and right > w / 2);
+        try std.testing.expect(left + right >= w - 6 and left + right <= w + 6);
+        extents[line] = right - left;
+    }
+    try std.testing.expect(extents[0] > extents[1]);
 }
