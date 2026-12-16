@@ -521,6 +521,9 @@ fn paint(allocator: std.mem.Allocator, canvas: Canvas, scale: f64, body: Bytes) 
             const move = p.move;
             if (!(@abs(p.x) <= 1e8 and @abs(p.y) <= 1e8)) return unsupported;
             p.* = style.map(p.x, p.y);
+            // Nearly equal diagonal steps must choose the same scan axis on every target.
+            p.x = @round(p.x * 65536) / 65536;
+            p.y = @round(p.y * 65536) / 65536;
             p.move = move;
         }
         if (style.fill) |color| canvas.fill(points, color, style.opacity * style.fill_opacity, hits);
