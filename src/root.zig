@@ -81,3 +81,14 @@ test "render a PNG through the public API" {
     defer a.free(bytes);
     try std.testing.expect(std.mem.startsWith(u8, bytes, "\x89PNG\r\n\x1a\n"));
 }
+
+test "only visible edges draw and the SVG preserves both markers and explicit IDs" {
+    var buf: [4096]u8 = undefined;
+    var out = std.Io.Writer.fixed(&buf);
+    _ = try render(std.testing.allocator, "flowchart LR\nA o--o B\nB first@==> C\nC ~~~ D", &out);
+    const bytes = out.buffered();
+    try std.testing.expectEqual(2, std.mem.count(u8, bytes, "<circle class=\"pele-marker\""));
+    try std.testing.expect(std.mem.find(u8, bytes, "data-id=\"first\"") != null);
+    try std.testing.expect(std.mem.find(u8, bytes, "stroke-width=\"2.5\"") != null);
+    try std.testing.expect(std.mem.find(u8, bytes, "L_C_D_0") == null);
+}

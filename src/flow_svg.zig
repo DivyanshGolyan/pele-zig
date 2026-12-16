@@ -55,6 +55,7 @@ fn shapeSvg(out: *Writer, shape: flow.Shape, box: flow.Box) !void {
 
 fn edgeId(out: *Writer, graph: flow.Graph, index: usize) !void {
     const edge = graph.edges[index];
+    if (edge.id) |id| return svg.escape(out, id);
     var ordinal: usize = 0;
     for (graph.edges[0..index]) |prior| {
         if (prior.from == edge.from and prior.to == edge.to) ordinal += 1;
@@ -83,15 +84,45 @@ fn segment(out: *Writer, a: Point, b: Point, down: bool) !void {
     try coords(out, "C#,# #,# #,#", .{ a.x + ux, a.y + uy, b.x - ux, b.y - uy, b.x, b.y });
 }
 
-fn path(out: *Writer, route: []const Point, arrow: bool, down: bool) !void {
+fn trim(marker: flow.Marker) f64 {
+    return switch (marker) {
+        .none => 0,
+        .point => 7,
+        .circle => 8,
+        .cross => 4,
+    };
+}
+
+fn markerSvg(out: *Writer, marker: flow.Marker, tip: Point, dx: f64, dy: f64) !void {
+    if (marker == .none) return;
+    const x = tip.x - 4 * dx;
+    const y = tip.y - 4 * dy;
+    switch (marker) {
+        .none => unreachable,
+        .point => {
+            const bx = tip.x - 8 * dx;
+            const by = tip.y - 8 * dy;
+            try coords(out, "<path class=\"pele-marker\" d=\"M#,#L#,#L#,#Z\" fill=\"var(--_l)\" stroke=\"none\"/>", .{ tip.x, tip.y, bx - dy * 3.36, by + dx * 3.36, bx + dy * 3.36, by - dx * 3.36 });
+        },
+        .circle => try coords(out, "<circle class=\"pele-marker\" cx=\"#\" cy=\"#\" r=\"3.5\" fill=\"var(--_l)\" stroke=\"none\"/>", .{ x, y }),
+        .cross => {
+            const a = (dx - dy) * 3.5;
+            const b = (dx + dy) * 3.5;
+            try coords(out, "<path class=\"pele-marker\" d=\"M#,#L#,#M#,#L#,#\"/>", .{ x - a, y - b, x + a, y + b, x - b, y + a, x + b, y - a });
+        },
+    }
+}
+
+fn path(out: *Writer, route: []const Point, edge: flow.Edge, down: bool) !void {
     if (route.len < 2) return error.UnsupportedSyntax;
     const end = route[route.len - 1];
     const prev = route[route.len - 2];
     const vertical = if (aligned(prev, end)) @abs(end.x - prev.x) < 0.01 else down;
     const dx: f64 = if (vertical) 0 else if (end.x < prev.x) -1 else 1;
     const dy: f64 = if (!vertical) 0 else if (end.y < prev.y) -1 else 1;
-    const tip: Point = if (arrow) .{ .x = end.x - 7 * dx, .y = end.y - 7 * dy } else end;
-    var at = route[0];
+    const tip: Point = .{ .x = end.x - trim(edge.end) * dx, .y = end.y - trim(edge.end) * dy };
+    const start = route[0];
+    var at: Point = .{ .x = start.x + trim(edge.start) * dx, .y = start.y + trim(edge.start) * dy };
     try coords(out, "<path d=\"M#,#", .{ at.x, at.y });
     for (1..route.len - 1) |i| {
         const p = route[i];
@@ -103,7 +134,7 @@ fn path(out: *Writer, route: []const Point, arrow: bool, down: bool) !void {
         try segment(out, at, p, down);
         at = p;
     }
-    if (arrow and !aligned(at, tip)) {
+    if (edge.end != .none and !aligned(at, tip)) {
         const lead = @min(6, @abs((tip.x - at.x) * dx + (tip.y - at.y) * dy) / 4);
         if (lead >= 1) {
             const before: Point = .{ .x = tip.x - dx * lead, .y = tip.y - dy * lead };
@@ -112,27 +143,34 @@ fn path(out: *Writer, route: []const Point, arrow: bool, down: bool) !void {
         }
     }
     try segment(out, at, tip, down);
-    try out.writeAll("\"/>");
-    if (arrow) {
-        const bx = end.x - 8 * dx;
-        const by = end.y - 8 * dy;
-        try coords(out, "<path class=\"pele-marker\" d=\"M#,#L#,#L#,#Z\" fill=\"var(--_l)\" stroke=\"none\"/>", .{ end.x, end.y, bx - dy * 3.36, by + dx * 3.36, bx + dy * 3.36, by - dx * 3.36 });
+    try out.writeByte('"');
+    switch (edge.stroke) {
+        .dotted => try out.writeAll(" stroke-dasharray=\"3 4\""),
+        .thick => try out.writeAll(" stroke-width=\"2.5\""),
+        .normal => {},
+        .invisible => unreachable,
     }
+    try out.writeAll("/>");
+    try markerSvg(out, edge.start, start, -dx, -dy);
+    try markerSvg(out, edge.end, end, dx, dy);
 }
 
 fn edges(out: *Writer, layout: flow.Layout) !void {
     const graph = layout.graph;
     if (graph.edges.len == 0) return;
     const down = graph.direction == .top_down or graph.direction == .bottom_up;
-    try out.writeAll("<g class=\"pele-edges\" fill=\"none\" stroke=\"var(--_l)\" stroke-linecap=\"round\">");
+    var opened = false;
     for (graph.edges, layout.routes, 0..) |edge, route, i| {
+        if (edge.stroke == .invisible) continue;
+        if (!opened) try out.writeAll("<g class=\"pele-edges\" fill=\"none\" stroke=\"var(--_l)\" stroke-linecap=\"round\">");
+        opened = true;
         try out.writeAll("<g class=\"pele-edge\" data-id=\"");
         try edgeId(out, graph, i);
         try out.writeAll("\">");
-        try path(out, route, edge.arrow, down);
+        try path(out, route, edge, down);
         try out.writeAll("</g>");
     }
-    try out.writeAll("</g>");
+    if (opened) try out.writeAll("</g>");
     var labels = false;
     for (graph.edges, layout.routes, 0..) |edge, route, i| {
         if (edge.label.len == 0) continue;

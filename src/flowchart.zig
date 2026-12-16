@@ -5,11 +5,16 @@ pub const Node = struct {
     label: []const u8,
     shape: Shape = .rect,
 };
+pub const Marker = enum { none, point, circle, cross };
+pub const Stroke = enum { normal, dotted, thick, invisible };
 pub const Edge = struct {
     from: usize,
     to: usize,
     label: []const u8 = "",
-    arrow: bool = true,
+    id: ?[]const u8 = null,
+    start: Marker = .none,
+    end: Marker = .point,
+    stroke: Stroke = .normal,
 };
 pub const Graph = struct {
     direction: Direction,

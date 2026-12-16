@@ -106,7 +106,7 @@ const Parser = struct {
             if (from.len > (max_edges - p.edges.items.len) / to.len) return error.LimitExceeded;
             try p.edges.ensureUnusedCapacity(p.allocator, from.len * to.len);
             for (from) |a| {
-                for (to) |b| p.edges.appendAssumeCapacity(.{ .from = a, .to = b, .label = link.label, .arrow = link.arrow });
+                for (to) |b| p.edges.appendAssumeCapacity(.{ .from = a, .to = b, .label = link.label, .id = link.id, .stroke = link.stroke, .start = link.start, .end = link.end });
             }
             from = to;
         }
@@ -205,39 +205,59 @@ const Parser = struct {
         return mem.trim(u8, text, whitespace);
     }
 
-    const Link = struct { arrow: bool, label: Text = "" };
-
-    fn edge(p: *Parser) !Link {
-        if (!p.eat("--")) return error.UnsupportedSyntax;
-        var text: ?Text = null;
-        if (!p.starts(">") and !p.starts("-") and !p.starts("x") and !p.starts("o")) {
+    fn edge(p: *Parser) !flow.Edge {
+        var link: flow.Edge = .{ .from = 0, .to = 0 };
+        if (mem.findAny(u8, p.rest, "@ \n\t-<=~")) |i| {
+            if (i != 0 and p.rest[i] == '@') {
+                link.id = p.rest[0..i];
+                p.rest = p.rest[i + 1 ..];
+            }
+        }
+        if (p.eat("~~~")) {
+            link.stroke = .invisible;
+            link.end = .none;
+            p.skip(whitespace);
+            return link;
+        }
+        link.start = if (p.eat("<")) .point else if (p.eat("o")) .circle else if (p.eat("x")) .cross else .none;
+        const closer: Text = if (p.eat("--")) "--" else if (p.eat("==")) blk: {
+            link.stroke = .thick;
+            break :blk "==";
+        } else if (p.eat("-.")) blk: {
+            link.stroke = .dotted;
+            break :blk ".-";
+        } else return error.UnsupportedSyntax;
+        var inline_text = false;
+        if (link.stroke == .dotted and p.eat("-")) {
+            if (!p.starts(">")) return error.UnsupportedSyntax;
+        } else if (!p.starts(">") and !p.starts("-") and !p.starts("=") and !p.starts("x") and !p.starts("o")) {
+            inline_text = true;
             p.skip(whitespace);
             if (p.starts("\"")) {
-                text = try plain(try p.quoted());
+                link.label = try plain(try p.quoted());
                 p.skip(whitespace);
             } else {
-                const end = mem.find(u8, p.rest, "--") orelse return error.InvalidDiagram;
+                const end = mem.find(u8, p.rest, closer) orelse return error.InvalidDiagram;
                 if (end == 0) return error.InvalidDiagram;
-                // Pele consumes an adjacent marker as part of the link, increasing its length.
                 if (mem.findScalar(u8, "xo<", p.rest[end - 1]) != null) return error.UnsupportedSyntax;
                 if (mem.findScalar(u8, p.rest[0..end], '"') != null) return error.UnsupportedSyntax;
-                text = try plain(p.rest[0..end]);
+                link.label = try plain(p.rest[0..end]);
                 p.rest = p.rest[end..];
             }
-            if (!p.eat("--")) return error.InvalidDiagram;
+            if (!p.eat(closer)) return error.InvalidDiagram;
         }
-        if (p.starts("x") or p.starts("o")) return error.UnsupportedSyntax;
-        const arrow = p.eat(">");
-        if (!arrow) {
-            if (!p.eat("-")) return error.InvalidDiagram;
+        link.end = if (p.eat(">")) .point else if (p.eat("x")) .cross else if (p.eat("o")) .circle else blk: {
+            if (!p.eat(if (link.stroke == .thick) "=" else "-")) return error.InvalidDiagram;
             if (p.starts("-") or p.starts(">") or p.starts("x") or p.starts("o")) return error.UnsupportedSyntax;
-        }
+            break :blk .none;
+        };
+        if (link.start != .none and link.start != link.end) return error.UnsupportedSyntax;
         p.skip(whitespace);
-        if (text == null and p.eat("|")) {
-            text = try p.label("|");
+        if (!inline_text and p.eat("|")) {
+            link.label = try p.label("|");
             p.skip(horizontal);
         }
-        return .{ .arrow = arrow, .label = text orelse "" };
+        return link;
     }
 };
 
@@ -253,7 +273,7 @@ test "ordered groups, chains and repeated declarations" {
     for (g.edges, [_]usize{ 0, 0, 1, 1, 2, 3, 1 }, [_]usize{ 2, 3, 2, 3, 0, 0, 0 }, 0..) |e, a, b, i| {
         try std.testing.expectEqual(a, e.from);
         try std.testing.expectEqual(b, e.to);
-        try std.testing.expectEqual(i < 4 or i == 6, e.arrow);
+        try std.testing.expectEqual(i < 4 or i == 6, e.end == .point);
         try std.testing.expectEqualStrings(if (i < 4) "ok" else if (i < 6) "next" else "", e.label);
     }
 }
@@ -293,7 +313,7 @@ test "malformed diagrams and unrepresentable syntax have distinct errors" {
     inline for (.{ "A[unclosed", "A[]", "A -->", "A-->|oops", "A[\"bad]", "A -- --> B", "A((x)", "A & " }) |body| {
         try std.testing.expectError(error.InvalidDiagram, parse(arena.allocator(), "graph TD\n" ++ body));
     }
-    inline for (.{ "subgraph one\nA\nend", "A ==> B", "A -.-> B", "A <--> B", "A--xB", "A ----> B", "A--hello-->B", "A@{ shape: cloud }", "A:::red", "A[\"`bold`\"]", "A(-ellipse-)", "A[/lean/]", "A\nstyle A fill:red" }) |body| {
+    inline for (.{ "subgraph one\nA\nend", "A ----> B", "A--hello-->B", "A@{ shape: cloud }", "A:::red", "A[\"`bold`\"]", "A(-ellipse-)", "A[/lean/]", "A\nstyle A fill:red" }) |body| {
         try std.testing.expectError(error.UnsupportedSyntax, parse(arena.allocator(), "graph TD\n" ++ body));
     }
 }

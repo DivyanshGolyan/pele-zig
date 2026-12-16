@@ -178,7 +178,9 @@ pub fn render(allocator: Allocator, layout: flow.Layout, options: Options) Error
         const count: usize = if (e.label.len == 0) 2 else 4;
         if (e.from >= graph.nodes.len or e.to >= graph.nodes.len or route.len != count) return error.InvalidLayout;
         for (route) |p| if (!(p.x >= 0 and p.x <= layout.width and p.y >= 0 and p.y <= layout.height)) return error.InvalidLayout;
-        for (1..route.len) |i| try c.line(c.map(route[i - 1]), c.map(route[i]), e.arrow and i == route.len - 1);
+        if (e.stroke == .invisible) continue;
+        if (e.stroke != .normal or e.start != .none or (e.end != .point and e.end != .none)) return error.UnsupportedShape;
+        for (1..route.len) |i| try c.line(c.map(route[i - 1]), c.map(route[i]), e.end == .point and i == route.len - 1);
     }
     for (graph.edges, layout.routes) |e, route| {
         if (e.label.len == 0) continue;
