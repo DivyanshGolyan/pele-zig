@@ -200,6 +200,7 @@ const Parser = struct {
     }
 
     fn plain(text: Text) !Text {
+        if (mem.find(u8, text, ":fa-") != null) return error.UnsupportedSyntax;
         if (mem.findAny(u8, text, "<\n") != null or (mem.findScalar(u8, text, '#') != null and mem.findScalar(u8, text, ';') != null)) return error.UnsupportedSyntax;
         return mem.trim(u8, text, whitespace);
     }

@@ -34,7 +34,7 @@ fn measure(label: []const u8, size: f64) Size {
     return .{ .w = widest, .h = if (count == 1) @round(size * 1.5) else @as(f64, @floatFromInt(count)) * @round(size * 1.3) };
 }
 
-fn cap(w: f64) f64 {
+pub fn cap(w: f64) f64 {
     return @min(12, @max(6, w / 14));
 }
 fn nodeSize(node: f.Node) Size {
