@@ -1,3 +1,4 @@
+const ht = @import("hierarchy_text.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const metrics = @import("metrics.zig");
@@ -14,6 +15,7 @@ fn trim(s: S) S {
     return std.mem.trim(u8, s, " \t\r");
 }
 const Config = struct {
+    acc: ht.Accessibility = .{},
     show: bool = false,
     pack: S = "",
     files: Map = .empty,
@@ -137,7 +139,7 @@ pub fn render(a: A, source: S, out: *std.Io.Writer) !@import("root.zig").Metadat
             c.title = trim(s[6..]);
             continue;
         }
-        if (starts(s, "accTitle") or starts(s, "accDescr")) return error.UnsupportedSyntax;
+        if (try c.acc.consume(a, s)) continue;
         while (starts(s, "│") or starts(s, "┃")) {
             const tail = trim(s[3..]);
             level += 1 + s.len - 3 - tail.len;
@@ -161,6 +163,8 @@ pub fn render(a: A, source: S, out: *std.Io.Writer) !@import("root.zig").Metadat
         r.parent = p;
         r.x = if (p == 0) 0 else rows.items[p].x + c.px + c.indent;
         r.icon = try c.icon(a, r);
+        r.name = try ht.decode(a, r.name);
+        r.desc = try ht.decode(a, r.desc);
         if (r.icon.len > 512) return error.UnsupportedSyntax;
         if (r.icon.len > 0) rows.items[p].slot = true;
         if (rows.items[p].last != 0) rows.items[rows.items[p].last].next = i;
@@ -169,6 +173,7 @@ pub fn render(a: A, source: S, out: *std.Io.Writer) !@import("root.zig").Metadat
         try rows.append(a, r);
     }
     if (!header) return error.UnsupportedSyntax;
+    c.title = try ht.decode(a, c.title);
     const list = rows.items[1..];
     const top: f64 = if (c.title.len > 0) 44 else 8;
     const h = 24 + 2 * c.py;
@@ -186,7 +191,7 @@ pub fn render(a: A, source: S, out: *std.Io.Writer) !@import("root.zig").Metadat
     }
     const width = @ceil(@max(right + desc, metrics.width(c.title, 16, 1)) + 2 * inset);
     const height = @ceil(top + h * num(list.len) + 8);
-    try svg.begin(out, "treeView", width, height, .{ .radius = inset == 12, .title = c.title.len > 0, .heading = heading });
+    try c.acc.begin(out, "treeView", width, height, .{ .radius = inset == 12, .title = c.title.len > 0, .heading = heading });
     if (c.title.len != 0) {
         try svg.coords(out, "<text class=\"pele-title\" font-weight=\"var(--_tw)\" text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"#\" y=\"25.6\">", .{width / 2});
         try svg.escape(out, c.title);

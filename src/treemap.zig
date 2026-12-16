@@ -1,3 +1,4 @@
+const ht = @import("hierarchy_text.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const metrics = @import("metrics.zig");
@@ -63,6 +64,7 @@ const Style = struct {
     }
 };
 const Config = struct {
+    acc: ht.Accessibility = .{},
     pad: f64 = 8,
     width: f64 = 640,
     height: f64 = 400,
@@ -129,6 +131,7 @@ fn parse(a: A, source: S, c: *Config) ![]Box {
             header = true;
             continue;
         }
+        if (try c.acc.consume(a, s)) continue;
         if (starts(s, "title ")) {
             c.title = trim(s[6..]);
             continue;
@@ -144,7 +147,7 @@ fn parse(a: A, source: S, c: *Config) ![]Box {
         const level = @intFromPtr(s.ptr) - @intFromPtr(raw.ptr);
         while (p != 0 and list.items[p].level >= level) p = list.items[p].parent;
         const parent = &list.items[p];
-        var b = Box{ .name = s[1..end], .level = level, .parent = p, .series = if (p == 0) parent.children.items.len else parent.series };
+        var b = Box{ .name = try ht.decode(a, s[1..end]), .level = level, .parent = p, .series = if (p == 0) parent.children.items.len else parent.series };
         var tail = trim(s[end + 1 ..]);
         if (std.mem.find(u8, tail, ":::")) |at| {
             b.cls = trim(tail[at + 3 ..]);
@@ -414,6 +417,7 @@ pub fn render(a: A, source: S, out: *W) !@import("root.zig").Metadata {
     var c = Config{};
     const boxes = try parse(a, source, &c);
     const ids = try layout(a, boxes, c);
+    c.title = try ht.decode(a, c.title);
     const title = metrics.width(c.title, 16, 1);
     const th: f64 = if (c.title.len > 0) 32 else 0;
     const left = c.pad + @max(0, (title - c.width) / 2);
@@ -436,7 +440,7 @@ pub fn render(a: A, source: S, out: *W) !@import("root.zig").Metadata {
         }
         if (open) try body.writeAll("</g>");
     }
-    try svg.begin(out, "treemap", width, height, .{ .radius = ids.len > 0, .heading = heading, .title = th > 0 });
+    try c.acc.begin(out, "treemap", width, height, .{ .radius = ids.len > 0, .heading = heading, .title = th > 0 });
     if (th > 0) {
         try svg.coords(out, "<text class=\"pele-title\" font-weight=\"var(--_tw)\" text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"#\" y=\"#\">", .{ width / 2, c.pad + 17.6 });
         try svg.escape(out, c.title);

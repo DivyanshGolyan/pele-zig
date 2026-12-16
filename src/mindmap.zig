@@ -1,3 +1,4 @@
+const ht = @import("hierarchy_text.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const metrics = @import("metrics.zig");
@@ -35,7 +36,15 @@ const Label = struct {
             const t = s[i..];
             if (t[0] == '*') {
                 const count: usize = if (starts(t, "**")) 2 else 1;
-                style ^= if (count == 2) @as(u8, 1) else 2;
+                const bit: u8 = if (count == 2) 1 else 2;
+                if (style & bit == 0 and std.mem.find(u8, t[count..], t[0..count]) == null) {
+                    text[len] = '*';
+                    styles[len] = style;
+                    len += 1;
+                    i += 1;
+                    continue;
+                }
+                style ^= bit;
                 i += count;
                 continue;
             }
@@ -87,7 +96,12 @@ const Label = struct {
             try out.writeAll("<text class=\"pele-label\" x=\"0\" y=\"5.6\" text-anchor=\"middle\">");
             try svg.escape(out, l.text);
         } else {
-            try out.writeAll("<text class=\"pele-label\" text-anchor=\"middle\" xml:space=\"preserve\">");
+            var common: u8 = 3;
+            for (l.styles) |flag| common &= flag;
+            try out.writeAll("<text class=\"pele-label\"");
+            if (common & 1 != 0) try out.writeAll(" font-weight=\"var(--_w)\"");
+            if (common & 2 != 0) try out.writeAll(" font-style=\"italic\"");
+            try out.writeAll(" text-anchor=\"middle\" xml:space=\"preserve\">");
             for (l.lines, 0..) |line, k| {
                 var i = line.start;
                 while (i < line.end) {
@@ -96,8 +110,8 @@ const Label = struct {
                     while (i < line.end and l.styles[i] == style) i += 1;
                     try out.writeAll("<tspan");
                     if (start == line.start) try svg.coords(out, " x=\"0\" y=\"#\"", .{5.6 + (num(k) - num(l.lines.len - 1) / 2) * 21});
-                    if (style & 1 != 0) try out.writeAll(" font-weight=\"var(--_w)\"");
-                    if (style & 2 != 0) try out.writeAll(" font-style=\"italic\"");
+                    if (style & ~common & 1 != 0) try out.writeAll(" font-weight=\"var(--_w)\"");
+                    if (style & ~common & 2 != 0) try out.writeAll(" font-style=\"italic\"");
                     try out.writeByte('>');
                     try svg.escape(out, l.text[start..i]);
                     try out.writeAll("</tspan>");
@@ -270,7 +284,7 @@ fn layout(nodes: []Node) void {
         n.x = p.x + n.side * (p.w / 2 + @as(f64, if (n.parent == 0) 52 else 36) + n.w / 2);
     }
 }
-fn parse(a: A, source: S) ![]Node {
+fn parse(a: A, source: S, title: *S) ![]Node {
     var list: std.ArrayList(Node) = .empty;
     var header = false;
     var yaml = false;
@@ -296,7 +310,7 @@ fn parse(a: A, source: S) ![]Node {
                 if (starts(s, "maxNodeWidth:")) {
                     const v = std.fmt.parseFloat(f64, trim(s[13..])) catch return error.UnsupportedSyntax;
                     if (v > 0) wrap = @min(2000, v);
-                } else if (starts(s, "title:")) return error.UnsupportedSyntax;
+                } else if (starts(s, "title:")) title.* = try ht.decode(a, std.mem.trim(u8, trim(s[6..]), "'\""));
                 continue;
             }
             if (!std.ascii.eqlIgnoreCase(s, "mindmap")) return error.UnsupportedSyntax;
@@ -337,13 +351,14 @@ fn parse(a: A, source: S) ![]Node {
             }
             try list.items[p].children.append(a, i);
         }
-        try list.append(a, .{ .id = id, .label = try Label.init(a, text, wrap), .shape = shape, .level = level, .parent = p });
+        try list.append(a, .{ .id = try ht.decode(a, id), .label = try Label.init(a, try ht.decode(a, text), wrap), .shape = shape, .level = level, .parent = p });
     }
     if (!header or list.items.len == 0) return error.UnsupportedSyntax;
     return list.items;
 }
 pub fn render(a: A, source: S, out: *W) !@import("root.zig").Metadata {
-    const nodes = try parse(a, source);
+    var title: S = "";
+    const nodes = try parse(a, source, &title);
     layout(nodes);
     var minx: f64 = 0;
     var miny: f64 = 0;
@@ -358,10 +373,18 @@ pub fn render(a: A, source: S, out: *W) !@import("root.zig").Metadata {
         if (n.shape == .rect) style.radius = true;
         if (n.label.bold) style.bold = true;
     }
-    const width = @ceil(maxx - minx + 16);
-    const height = @ceil(maxy - miny + 16);
+    style.title = title.len != 0;
+    const th: f64 = if (style.title) 40 else 0;
+    const span = @max(maxx - minx, metrics.width(title, 16, 1));
+    const width = @ceil(span + 16);
+    const height = @ceil(maxy - miny + 16 + th);
     try svg.begin(out, "mindmap", width, height, style);
-    try svg.coords(out, "<g transform=\"translate(#,#)\">", .{ 8 - minx, 8 - miny });
+    if (style.title) {
+        try svg.coords(out, "<text class=\"pele-title\" font-weight=\"var(--_tw)\" text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"#\" y=\"25.6\">", .{width / 2});
+        try svg.escape(out, title);
+        try out.writeAll("</tspan></text>");
+    }
+    try svg.coords(out, "<g transform=\"translate(#,#)\">", .{ 8 - minx + (span - maxx + minx) / 2, 8 + th - miny });
     const palette = [_]S{ "#4c78a8", "#f58518", "#54a24b", "#e45756", "#72b7b2", "#eeca3b", "#b279a2", "#9d755d" };
     const ids = nodes[0].children.items;
     for (ids, 0..) |start, j| {
@@ -399,4 +422,15 @@ test "mindmap rejects multiple roots and escapes labels on both sides" {
     try std.testing.expectEqual(64, m.height);
     try std.testing.expect(std.mem.find(u8, w.buffered(), "c&amp;d") != null);
     try std.testing.expect(std.mem.find(u8, w.buffered(), "pele-section-1") != null);
+}
+
+test "mindmap centers a frontmatter title over a fully emphasized label" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var buf: [4096]u8 = undefined;
+    var out = W.fixed(&buf);
+    const m = try render(arena.allocator(), "---\ntitle: A &amp; B\n---\nmindmap\n  **ABC**", &out);
+    try std.testing.expectEqual(104, m.height);
+    try std.testing.expect(std.mem.find(u8, out.buffered(), "A &amp; B</tspan>") != null);
+    try std.testing.expect(std.mem.find(u8, out.buffered(), "class=\"pele-label\" font-weight=\"var(--_w)\"") != null);
 }
