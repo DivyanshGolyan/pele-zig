@@ -169,7 +169,7 @@ const Block = struct {
             const overflow = i == 4 and j == 3;
             const text = if (overflow) try std.fmt.allocPrint(a, "+{d} more", .{items.len - 3}) else items[j];
             const label = try Label.init(a, text, 14, 200, 0);
-            badge.* = .{ .text = text, .label = label, .w = label.w + 20, .h = @max(label.h, 21) + 8, .overflow = overflow };
+            badge.* = .{ .text = try Label.decode(a, text), .label = label, .w = label.w + 20, .h = @max(label.h, 21) + 8, .overflow = overflow };
             b.w = @max(b.w, badge.w);
             b.h += 6 + badge.h;
         }
@@ -417,7 +417,7 @@ pub fn render(temp: A, source: Str, out: *W) !@import("root.zig").Metadata {
     const mid = Point{ .x = 8 + w, .y = y + h };
     blocks[4].center = mid;
     for (blocks[0..4], 0..) |*b, i| b.center = .{ .x = 8 + w * (f(i % 2) + 0.5), .y = y + h * (f(i / 2) + 0.5) };
-    try Label.begin(out, "cynefin", m.accTitle, m.accDescr, width, height, .{ .title = title.h > 0, .heading = true, .radius = rounded });
+    try Label.begin(out, "cynefin", try Label.decode(temp, m.accTitle), try Label.decode(temp, m.accDescr), width, height, .{ .title = title.h > 0, .heading = true, .radius = rounded });
     try title.draw(out, mid.x, 8 + title.h / 2, " class=\"pele-title\" font-weight=\"var(--_tw)\"");
     try regions(out, m.cfg, mid, y, w, h, rx, ry);
     for (blocks) |b| try b.draw(out);

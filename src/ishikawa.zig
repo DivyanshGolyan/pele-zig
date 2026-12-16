@@ -45,7 +45,7 @@ fn parse(a: Allocator, body: Str) !*Node {
         while (depth > 1 and ancestors[depth - 1].level >= level) depth -= 1;
         if (depth == ancestors.len) return error.UnsupportedSyntax;
         const n = try a.create(Node);
-        n.* = .{ .text = text, .level = level, .depth = depth, .label = try Label.init(a, text, if (depth > 1) 14 else 16, if (depth == 1) 180 else 200, @intFromBool(depth == 0)) };
+        n.* = .{ .text = try Label.decode(a, text), .level = level, .depth = depth, .label = try Label.init(a, text, if (depth > 1) 14 else 16, if (depth == 1) 180 else 200, @intFromBool(depth == 0)) };
         if (depth > 0) {
             n.parent = ancestors[depth - 1];
             try n.parent.?.children.append(a, n);
