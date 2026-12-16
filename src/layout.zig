@@ -37,6 +37,7 @@ fn measure(label: []const u8, size: f64) Size {
 const shapes = @import("flow_shapes.zig");
 pub fn nodeSize(node: f.Node) shapes.Size {
     const text = measure(node.label, 16);
+    if (node.asset) |asset| return .{ .w = @max(asset.w(), text.w + 8), .h = asset.h() + if (text.h > 0) text.h + 6 else 0, .dy = if (asset.top) -asset.h() / 2 else asset.h() / 2 };
     return shapes.size(node.shape, text.w, text.h);
 }
 
@@ -269,7 +270,21 @@ pub fn layout(allocator: Allocator, graph: f.Graph) !f.Layout {
         }
     }
     const breadth = high - low;
-    return .{ .graph = graph, .boxes = boxes, .routes = paths, .width = @ceil(16 + if (sideways) length else breadth), .height = @ceil(16 + if (sideways) breadth else length) };
+    const inner = if (sideways) length else breadth;
+    const width = @max(inner, metrics.width(graph.title, 16, 1));
+    const shift_y: f64 = if (graph.title.len == 0) 0 else 36;
+    if (shift_y > 0) {
+        const dx = (width - inner) / 2;
+        for (boxes) |*box| {
+            box.x += dx;
+            box.y += shift_y;
+        }
+        for (paths) |route| for (route) |*pt| {
+            pt.x += dx;
+            pt.y += shift_y;
+        };
+    }
+    return .{ .graph = graph, .boxes = boxes, .routes = paths, .width = @ceil(16 + width), .height = @ceil(16 + shift_y + if (sideways) breadth else length) };
 }
 
 const nodes = [_]f.Node{ .{ .id = "A", .label = "A" }, .{ .id = "B", .label = "B" }, .{ .id = "C", .label = "C" }, .{ .id = "D", .label = "D" } };

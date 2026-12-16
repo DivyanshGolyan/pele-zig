@@ -150,16 +150,22 @@ fn edges(out: *Writer, layout: flow.Layout) !void {
 pub fn write(out: *Writer, layout: flow.Layout) !void {
     const nodes = layout.graph.nodes;
     const radius = for (nodes) |node| {
-        if (usesRadius(node.shape)) break true;
+        if (node.asset == null and usesRadius(node.shape)) break true;
     } else false;
-    try svg.begin(out, "flowchart", layout.width, layout.height, .{ .radius = radius });
+    const title = layout.graph.title;
+    try svg.begin(out, "flowchart", layout.width, layout.height, .{ .radius = radius, .title = title.len > 0 });
+    if (title.len > 0) {
+        try coords(out, "<text class=\"pele-title\" font-weight=\"var(--_tw)\" text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"#\" y=\"25.6\">", .{layout.width / 2});
+        try svg.escape(out, title);
+        try out.writeAll("</tspan></text>");
+    }
     try edges(out, layout);
     if (nodes.len != 0) try out.writeAll("<g class=\"pele-nodes\">");
     for (nodes, layout.boxes) |node, box| {
-        try out.print("<g class=\"pele-node pele-shape-{s}\" data-id=\"", .{shapeName(node.shape)});
+        try out.print("<g class=\"pele-node pele-shape-{s}\" data-id=\"", .{if (node.asset) |asset| asset.class() else shapeName(node.shape)});
         try svg.escape(out, node.id);
         try coords(out, "\" transform=\"translate(#,#)\">", .{ box.x, box.y });
-        try shapeSvg(out, node.shape, box);
+        if (node.asset) |asset| try asset.draw(out, box.height) else try shapeSvg(out, node.shape, box);
         if (node.label.len != 0 and shapes.hasLabel(node.shape)) {
             const y: f64 = 5.6 + @import("layout.zig").nodeSize(node).dy;
             try coords(out, "<text class=\"pele-label\" x=\"0\" y=\"#\" text-anchor=\"middle\">", .{y});

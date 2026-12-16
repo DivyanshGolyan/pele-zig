@@ -66,6 +66,7 @@ pub const Node = struct {
     id: []const u8,
     label: []const u8,
     shape: Shape = .rect,
+    asset: ?*const @import("flow_asset.zig") = null,
 };
 pub const Marker = enum { none, point, circle, cross };
 pub const Stroke = enum { normal, dotted, thick, invisible };
@@ -80,6 +81,7 @@ pub const Edge = struct {
 };
 pub const Graph = struct {
     direction: Direction,
+    title: []const u8 = "",
     nodes: []const Node,
     edges: []const Edge,
 };

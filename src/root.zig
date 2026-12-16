@@ -97,6 +97,9 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     for ([_][]const u8{ "railroad-beta", "railroad-abnf-beta", "railroad-ebnf-beta", "railroad-peg-beta" }) |key| {
         if (std.ascii.eqlIgnoreCase(kind, key)) return @import("railroad.zig").render(temp, body, out);
     }
+    if (std.mem.eql(u8, kind, "sequenceDiagram")) return @import("sequence.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "stateDiagram") or std.mem.eql(u8, kind, "stateDiagram-v2")) return @import("state.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "erDiagram")) return @import("er.zig").render(temp, body, out);
     var words = std.mem.tokenizeAny(u8, body, " \n\r\t;");
     const name = words.next() orelse return error.InvalidDiagram;
     if (std.mem.eql(u8, name, "info")) {
@@ -109,7 +112,7 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
         try svg.coords(out, "<text class=\"pele-version\" fill=\"var(--_m)\" x=\"#\" y=\"25.6\" text-anchor=\"middle\">" ++ label ++ "</text></svg>", .{width / 2});
         return .{ .type = "info", .mermaidType = "info", .width = width, .height = 40 };
     }
-    if (!std.mem.eql(u8, name, "flowchart") and !std.mem.eql(u8, name, "graph") and !std.mem.startsWith(u8, body, "%%")) return error.UnsupportedDiagram;
+    if (!std.mem.eql(u8, kind, "flowchart") and !std.mem.eql(u8, kind, "graph")) return error.UnsupportedDiagram;
     const graph = try parseFlowchart(temp, body);
     const layout = try layoutFlowchart(temp, graph);
     try writeFlowchart(out, layout);

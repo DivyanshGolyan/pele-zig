@@ -30,13 +30,29 @@ const shapes = [_]ShapeSyntax{
 pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
     var p: Parser = .{ .allocator = allocator, .rest = source };
     p.skipLines();
+    var title: Text = "";
+    if (p.eat("---")) {
+        if (!p.eat("\n") and !p.eat("\r\n")) return error.InvalidDiagram;
+        while (true) {
+            const line = mem.trim(u8, p.until("\n"), horizontal);
+            if (!p.eat("\n")) return error.InvalidDiagram;
+            if (mem.eql(u8, line, "---")) break;
+            if (mem.cutPrefix(u8, line, "title:")) |val| {
+                title = mem.trim(u8, val, " \t\"'");
+            } else if (line.len > 0 and !matches(line, &.{ "config:", "htmlLabels: false", "theme: default", "look: classic", "layout: dagre" })) return error.UnsupportedSyntax;
+        }
+        p.skipLines();
+    }
     const direction = try p.header();
     while (true) {
         p.skipLines();
         if (p.rest.len == 0) break;
         if (!p.eat(";")) try p.statement();
     }
-    return .{ .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
+    const decode = @import("hierarchy_text.zig").decode;
+    for (p.nodes.items) |*node| node.label = try decode(allocator, node.label);
+    for (p.edges.items) |*edge| edge.label = try decode(allocator, edge.label);
+    return .{ .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
 }
 
 const Parser = struct {
@@ -195,6 +211,18 @@ const Parser = struct {
     }
 
     fn properties(p: *Parser, node: *flow.Node) !void {
+        var asset: @import("flow_asset.zig") = .{};
+        var labelled = false;
+        try p.readProperties(node, &asset, &labelled);
+        if (asset.kind != .unset) {
+            const data = try p.allocator.create(@TypeOf(asset));
+            data.* = asset;
+            node.asset = data;
+            if (!labelled) node.label = "";
+        }
+    }
+
+    fn readProperties(p: *Parser, node: *flow.Node, asset: *@import("flow_asset.zig"), labelled: *bool) !void {
         while (true) {
             p.skip(whitespace);
             if (p.eat("}")) return;
@@ -209,8 +237,9 @@ const Parser = struct {
                     node.shape = @import("flow_shapes.zig").lookup(value) orelse return error.UnsupportedSyntax;
                 } else if (mem.eql(u8, key, "label")) {
                     if (mem.findAny(u8, value, "\n") != null or mem.find(u8, value, "<br") != null) return error.UnsupportedSyntax;
+                    labelled.* = true;
                     node.label = mem.trim(u8, value, whitespace);
-                } else return error.UnsupportedSyntax;
+                } else try asset.set(key, value);
             }
             p.skip(horizontal);
             if (p.eat("}")) return;
@@ -264,7 +293,7 @@ const Parser = struct {
 
     fn plain(text: Text) !Text {
         if (mem.find(u8, text, ":fa-") != null) return error.UnsupportedSyntax;
-        if (mem.findAny(u8, text, "<\n") != null or (mem.findScalar(u8, text, '#') != null and mem.findScalar(u8, text, ';') != null)) return error.UnsupportedSyntax;
+        if (mem.findAny(u8, text, "<\n") != null) return error.UnsupportedSyntax;
         return mem.trim(u8, text, whitespace);
     }
 

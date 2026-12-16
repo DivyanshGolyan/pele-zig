@@ -170,6 +170,8 @@ fn png(allocator: Allocator, c: Canvas, theme: Theme) Error![]u8 {
 pub fn render(allocator: Allocator, layout: flow.Layout, options: Options) Error![]u8 {
     if (options.max_width == 0 or options.max_height == 0 or options.max_width > 1600 or options.max_height > 800) return error.InvalidDimensions;
     const graph = layout.graph;
+    if (graph.title.len > 0) return error.UnsupportedText;
+    for (graph.nodes) |node| if (node.asset != null) return error.UnsupportedShape;
     if (!(layout.width >= 1 and layout.height >= 1) or graph.nodes.len == 0 or graph.nodes.len != layout.boxes.len or graph.edges.len != layout.routes.len) return error.InvalidLayout;
     const scale = @min(float(options.max_width) / layout.width, float(options.max_height) / layout.height);
     if (scale < 9.0 / 16.0) return error.TextTooSmall;
