@@ -50,7 +50,7 @@ pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
         if (!p.eat(";")) try p.statement();
     }
     const decode = @import("hierarchy_text.zig").decode;
-    for (p.nodes.items) |*node| node.label = try decode(allocator, node.label);
+    for (p.nodes.items) |*node| node.label = try @import("flow_text.zig").withoutIcons(allocator, try decode(allocator, node.label));
     for (p.edges.items) |*edge| edge.label = try decode(allocator, edge.label);
     return .{ .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
 }
@@ -279,7 +279,6 @@ const Parser = struct {
 
     fn quoted(p: *Parser) !Text {
         if (!p.eat("\"")) return error.InvalidDiagram;
-        if (p.starts("`")) return error.UnsupportedSyntax;
         const text = p.until("\"");
         if (!p.eat("\"") or text.len == 0) return error.InvalidDiagram;
         return text;
@@ -292,7 +291,7 @@ const Parser = struct {
     }
 
     fn plain(text: Text) !Text {
-        if (mem.find(u8, text, ":fa-") != null) return error.UnsupportedSyntax;
+        if (@import("flow_text.zig").markdown(text)) return text;
         if (mem.findAny(u8, text, "<\n") != null) return error.UnsupportedSyntax;
         return mem.trim(u8, text, whitespace);
     }
@@ -405,7 +404,7 @@ test "malformed diagrams and unrepresentable syntax have distinct errors" {
     inline for (.{ "A[unclosed", "A[]", "A -->", "A-->|oops", "A[\"bad]", "A -- --> B", "A((x)", "A & " }) |body| {
         try std.testing.expectError(error.InvalidDiagram, parse(arena.allocator(), "graph TD\n" ++ body));
     }
-    inline for (.{ "subgraph one\nA\nend", "A ----> B", "A--hello-->B", "A@{ shape: unknown }", "A:::red", "A[\"`bold`\"]", "A\nstyle A fill:red" }) |body| {
+    inline for (.{ "subgraph one\nA\nend", "A ----> B", "A--hello-->B", "A@{ shape: unknown }", "A:::red", "A\nstyle A fill:red" }) |body| {
         try std.testing.expectError(error.UnsupportedSyntax, parse(arena.allocator(), "graph TD\n" ++ body));
     }
 }

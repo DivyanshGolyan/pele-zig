@@ -3,7 +3,7 @@ const Writer = std.Io.Writer;
 const flow = @import("flowchart.zig");
 const svg = @import("svg.zig");
 const coords = svg.coords;
-const metrics = @import("metrics.zig");
+const text = @import("flow_text.zig");
 const Point = flow.Point;
 const shapes = @import("flow_shapes.zig");
 const drawing = @import("flow_shape_svg.zig");
@@ -137,12 +137,13 @@ fn edges(out: *Writer, layout: flow.Layout) !void {
         labels = true;
         const x = (route[1].x + route[2].x) / 2;
         const y = (route[1].y + route[2].y) / 2;
-        const width = metrics.width(edge.label, 14, 0) + 8;
+        const label = text.measure(edge.label, 14);
+        const width = label.w + 8;
         try out.writeAll("<g class=\"pele-edge-label\" data-id=\"");
         try edgeId(out, graph, i);
-        try coords(out, "\"><rect x=\"#\" y=\"#\" width=\"#\" height=\"21\" rx=\"3\" fill=\"var(--_bg)\"/><text x=\"#\" y=\"#\" text-anchor=\"middle\">", .{ x - width / 2, y - 10.5, width, x, y + 4.9 });
-        try svg.escape(out, edge.label);
-        try out.writeAll("</text></g>");
+        try coords(out, "\"><rect x=\"#\" y=\"#\" width=\"#\" height=\"#\" rx=\"3\" fill=\"var(--_bg)\"/>", .{ x - width / 2, y - label.h / 2, width, label.h });
+        try text.draw(out, edge.label, 14, x, y, "");
+        try out.writeAll("</g>");
     }
     if (labels) try out.writeAll("</g>");
 }
@@ -152,8 +153,11 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
     const radius = for (nodes) |node| {
         if (node.asset == null and usesRadius(node.shape)) break true;
     } else false;
+    var bold = false;
+    for (nodes) |node| bold = bold or text.hasBold(node.label);
+    for (layout.graph.edges) |edge| bold = bold or text.hasBold(edge.label);
     const title = layout.graph.title;
-    try svg.begin(out, "flowchart", layout.width, layout.height, .{ .radius = radius, .title = title.len > 0 });
+    try svg.begin(out, "flowchart", layout.width, layout.height, .{ .radius = radius, .title = title.len > 0, .bold = bold });
     if (title.len > 0) {
         try coords(out, "<text class=\"pele-title\" font-weight=\"var(--_tw)\" text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"#\" y=\"25.6\">", .{layout.width / 2});
         try svg.escape(out, title);
@@ -167,10 +171,7 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
         try coords(out, "\" transform=\"translate(#,#)\">", .{ box.x, box.y });
         if (node.asset) |asset| try asset.draw(out, box.height) else try shapeSvg(out, node.shape, box);
         if (node.label.len != 0 and shapes.hasLabel(node.shape)) {
-            const y: f64 = 5.6 + @import("layout.zig").nodeSize(node).dy;
-            try coords(out, "<text class=\"pele-label\" x=\"0\" y=\"#\" text-anchor=\"middle\">", .{y});
-            try svg.escape(out, node.label);
-            try out.writeAll("</text>");
+            try text.draw(out, node.label, 16, 0, @import("layout.zig").nodeSize(node).dy, " class=\"pele-label\"");
         }
         try out.writeAll("</g>");
     }

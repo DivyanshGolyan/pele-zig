@@ -100,6 +100,9 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     if (std.mem.eql(u8, kind, "sequenceDiagram")) return @import("sequence.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "stateDiagram") or std.mem.eql(u8, kind, "stateDiagram-v2")) return @import("state.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "erDiagram")) return @import("er.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "classDiagram") or std.mem.eql(u8, kind, "classDiagram-v2")) return @import("class.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "eventmodeling")) return @import("eventmodeling.zig").render(temp, body, out);
+    if (std.mem.eql(u8, kind, "wardley-beta")) return @import("wardley.zig").render(temp, body, out);
     var words = std.mem.tokenizeAny(u8, body, " \n\r\t;");
     const name = words.next() orelse return error.InvalidDiagram;
     if (std.mem.eql(u8, name, "info")) {
@@ -169,4 +172,15 @@ test "only visible edges draw and the SVG preserves both markers and explicit ID
     try std.testing.expect(std.mem.find(u8, bytes, "data-id=\"first\"") != null);
     try std.testing.expect(std.mem.find(u8, bytes, "stroke-width=\"2.5\"") != null);
     try std.testing.expect(std.mem.find(u8, bytes, "L_C_D_0") == null);
+}
+
+test "source title and escaped content are independent of terminal preview support" {
+    const source = "---\ntitle: Plan & review\n---\nflowchart LR\nA[\"Read #quot;this#quot;\"]";
+    var buf: [4096]u8 = undefined;
+    var out = std.Io.Writer.fixed(&buf);
+    var result = try render(std.testing.allocator, source, &out);
+    defer result.deinit();
+    try std.testing.expect(std.mem.find(u8, out.buffered(), "Plan &amp; review") != null);
+    try std.testing.expect(std.mem.find(u8, out.buffered(), "Read &quot;this&quot;") != null);
+    try std.testing.expectError(error.UnsupportedText, renderPng(std.testing.allocator, std.testing.allocator, source, .{}));
 }

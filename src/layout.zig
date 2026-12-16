@@ -3,37 +3,7 @@ const f = @import("flowchart.zig");
 const metrics = @import("metrics.zig");
 const Allocator = std.mem.Allocator;
 
-const Size = struct { w: f64, h: f64 };
-fn measure(label: []const u8, size: f64) Size {
-    if (label.len == 0) return .{ .w = 0, .h = 0 };
-    var widest: f64 = 0;
-    var count: usize = 0;
-    var lines = std.mem.splitScalar(u8, label, '\n');
-    while (lines.next()) |line| {
-        const trimmed = std.mem.trim(u8, line, " \r\t");
-        const full = metrics.width(trimmed, size, 0);
-        if (full <= 200) {
-            widest = @max(widest, full);
-            count += 1;
-            continue;
-        }
-        var words = std.mem.tokenizeScalar(u8, trimmed, ' ');
-        var current: f64 = 0;
-        while (words.next()) |word| {
-            const w = metrics.width(word, size, 0);
-            const next = current + metrics.width(" ", size, 0) + w;
-            if (current == 0) current = w else if (next <= 200) current = next else {
-                widest = @max(widest, current);
-                current = w;
-                count += 1;
-            }
-        }
-        widest = @max(widest, current);
-        count += 1;
-    }
-    return .{ .w = widest, .h = if (count == 1) @round(size * 1.5) else @as(f64, @floatFromInt(count)) * @round(size * 1.3) };
-}
-
+const measure = @import("flow_text.zig").measure;
 const shapes = @import("flow_shapes.zig");
 pub fn nodeSize(node: f.Node) shapes.Size {
     const text = measure(node.label, 16);
@@ -132,6 +102,19 @@ fn assignRanks(a: Allocator, vertices: []Vertex, edges: []const f.Edge) ![]Rank 
     return ranks;
 }
 
+const Neighbors = struct {
+    vertices: []Vertex,
+    edges: []const f.Edge,
+    out: bool,
+    fn other(c: @This(), i: usize) f64 {
+        const e = c.edges[i];
+        return c.vertices[if (c.out) e.to else e.from].x;
+    }
+    fn less(c: @This(), i: usize, j: usize) bool {
+        return c.other(i) < c.other(j);
+    }
+};
+
 fn position(ranks: []Rank, vs: []Vertex, edges: []const f.Edge) void {
     var anchor: usize = 0;
     for (ranks, 0..) |r, i| if (r.width > ranks[anchor].width) {
@@ -148,15 +131,9 @@ fn position(ranks: []Rank, vs: []Vertex, edges: []const f.Edge) void {
             if (rank == anchor) continue;
             const links = if (rank < anchor) v.outgoing.items else v.incoming.items;
             if (links.len == 0) continue;
-            var left = std.math.inf(f64);
-            var right = -left;
-            for (links) |i| {
-                const e = edges[i];
-                const x = vs[if (rank < anchor) e.to else e.from].x;
-                left = @min(left, x);
-                right = @max(right, x);
-            }
-            v.x = (left + right) / 2;
+            const adjacent = Neighbors{ .vertices = vs, .edges = edges, .out = rank < anchor };
+            std.mem.sort(usize, links, adjacent, Neighbors.less);
+            v.x = (adjacent.other(links[(links.len - 1) / 2]) + adjacent.other(links[links.len / 2])) / 2;
         }
         // Average left and right compaction so a fork stays centered on its children.
         var left = -std.math.inf(f64);
@@ -243,20 +220,8 @@ pub fn layout(allocator: Allocator, graph: f.Graph) !f.Layout {
         box.* = .{ .x = center.x, .y = center.y, .width = if (sideways) v.along else v.cross, .height = if (sideways) v.cross else v.along };
         for ([_]bool{ false, true }) |leaving| {
             const links = if (leaving) v.outgoing.items else v.incoming.items;
-            const Context = struct {
-                vertices: []Vertex,
-                edges: []const f.Edge,
-                out: bool,
-                fn other(c: @This(), i: usize) f64 {
-                    const e = c.edges[i];
-                    return c.vertices[if (c.out) e.to else e.from].x;
-                }
-                fn less(c: @This(), i: usize, j: usize) bool {
-                    return c.other(i) < c.other(j);
-                }
-            };
-            const context = Context{ .vertices = vs, .edges = graph.edges, .out = leaving };
-            std.mem.sort(usize, links, context, Context.less);
+            const context = Neighbors{ .vertices = vs, .edges = graph.edges, .out = leaving };
+            std.mem.sort(usize, links, context, Neighbors.less);
             for (links, 0..) |i, k| {
                 if (k > 0 and context.other(links[k - 1]) == context.other(i)) return error.UnsupportedSyntax;
                 const path = paths[i];
