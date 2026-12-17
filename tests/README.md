@@ -16,6 +16,18 @@ Full mode checks 522 cases. Smoke mode checks the first case in each of 33 famil
 
 Each process receives one unchanged UTF-8 source on stdin through EOF. On success it must write one JSON object to stdout. The runner compares `type`, `mermaidType`, `width`, `height`, `links` and `svg` exactly, including SVG whitespace and link order. Extra fields fail. The child inherits `TZ=UTC` and `SOURCE_DATE_EPOCH=1767225600`. Native code that reads the clock must honor that epoch to match the reference `Date.now()` of 2026-01-01 00:00 UTC.
 
+## Render options and rejection cases
+
+```sh
+mkdir -p zig-out/bin
+zig build-exe --dep pele -Mroot=tests/options.zig -Mpele=src/root.zig -femit-bin=zig-out/bin/options
+node tests/options.mjs
+```
+
+This separate suite calls the locked `pele@1.13.0` for each input. The test executable accepts JSON on stdin and exercises `renderWithOptions` directly. Successful cases compare every result field, including SVG bytes and whether the text measurer ran. The callback depends on UTF-8 byte count, size and style. The suite covers presentation options, flowchart `useMaxWidth` front matter, host overrides, and both sides of UTF-16 and edge limits.
+
+Rejected cases compare Pele's `unsupported-diagram`, `syntax`, `semantic` and `limit` categories. The adapter groups `InvalidDiagram` and `UnsupportedSyntax` under syntax. Allocation failures, writer errors, timeouts and crashes always fail the comparison. Error messages, locations, exact callback call sequences, icons and math resolvers remain outside this suite.
+
 ## Provenance
 
 `corpus/` contains the unmodified `tests/corpus/*-docs.json` arrays and root MIT [license](corpus/LICENSE) from [what1f/pele](https://github.com/what1f/pele/tree/bb8937b55c1c48fb14b88cfc51284dd145e0e530/tests/corpus). To reproduce the snapshot, run these commands in the upstream clone with an empty `snapshot/` directory.

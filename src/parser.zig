@@ -35,15 +35,35 @@ pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize)
     var p: Parser = .{ .allocator = allocator, .rest = source, .edge_limit = @min(max_edges, edge_limit) };
     p.skipLines();
     var title: Text = "";
+    var use_max_width = true;
     if (p.eat("---")) {
         if (!p.eat("\n") and !p.eat("\r\n")) return error.InvalidDiagram;
+        var config = false;
+        var section_indent: ?usize = null;
+        var flow_section = false;
         while (true) {
-            const line = mem.trim(u8, p.until("\n"), horizontal);
+            const raw = p.until("\n");
+            const line = mem.trim(u8, raw, horizontal);
             if (!p.eat("\n")) return error.InvalidDiagram;
             if (mem.eql(u8, line, "---")) break;
+            if (line.len == 0 or line[0] == '#') continue;
+            const indent = raw.len - mem.trimStart(u8, raw, horizontal).len;
+            if (indent == 0) {
+                config = mem.eql(u8, line, "config:");
+                section_indent = null;
+            } else if (config) {
+                if (section_indent == null or indent <= section_indent.?) {
+                    section_indent = indent;
+                    flow_section = mem.eql(u8, line, "flowchart:");
+                    if (mem.endsWith(u8, line, ":")) continue;
+                } else if (mem.cutPrefix(u8, line, "useMaxWidth:")) |value| {
+                    if (flow_section) use_max_width = !mem.eql(u8, mem.trim(u8, value, horizontal), "false");
+                    continue;
+                }
+            }
             if (mem.cutPrefix(u8, line, "title:")) |val| {
                 title = mem.trim(u8, val, " \t\"'");
-            } else if (line.len > 0 and !matches(line, &.{ "config:", "htmlLabels: false", "theme: default", "look: classic", "layout: dagre" })) return error.UnsupportedSyntax;
+            } else if (!matches(line, &.{ "config:", "htmlLabels: false", "theme: default", "look: classic", "layout: dagre" })) return error.UnsupportedSyntax;
         }
         p.skipLines();
     }
@@ -60,7 +80,7 @@ pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize)
     const decode = @import("hierarchy_text.zig").decode;
     for (p.nodes.items) |*node| node.label = try @import("flow_text.zig").withoutIcons(allocator, try decode(allocator, node.label));
     for (p.edges.items) |*edge| edge.label = try decode(allocator, edge.label);
-    return .{ .styled = p.sheet.active, .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
+    return .{ .use_max_width = use_max_width, .styled = p.sheet.active, .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
 }
 
 const Parser = struct {

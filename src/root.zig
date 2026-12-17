@@ -45,7 +45,7 @@ fn header(body: []const u8) ![]const u8 {
         if (front or line.len == 0 or std.mem.startsWith(u8, line, "%%")) continue;
         return line;
     }
-    return error.InvalidDiagram;
+    return error.UnsupportedDiagram;
 }
 
 /// Writes UTF-8 SVG. On failure discard any partial output. The caller can
@@ -141,11 +141,15 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
     if (std.mem.eql(u8, kind, "block") or std.mem.eql(u8, kind, "block-beta")) return @import("block.zig").render(temp, body, out);
     if (std.mem.eql(u8, kind, "C4Context") or std.mem.eql(u8, kind, "C4Container") or std.mem.eql(u8, kind, "C4Component") or std.mem.eql(u8, kind, "C4Dynamic") or std.mem.eql(u8, kind, "C4Deployment")) return @import("c4.zig").render(temp, body, out);
     if (std.ascii.eqlIgnoreCase(kind, "requirementDiagram")) return @import("requirement.zig").render(temp, body, out);
-    var words = std.mem.tokenizeAny(u8, body, " \n\r\t;");
-    const name = words.next() orelse return error.InvalidDiagram;
-    if (std.mem.eql(u8, name, "info")) {
-        if (words.next()) |arg| {
-            if (!std.mem.eql(u8, arg, "showInfo") or words.next() != null) return error.UnsupportedSyntax;
+    if (std.mem.eql(u8, kind, "info")) {
+        var lines = std.mem.splitScalar(u8, body, '\n');
+        var expected = std.mem.tokenizeScalar(u8, "info showInfo", ' ');
+        while (lines.next()) |line| {
+            var words = std.mem.tokenizeAny(u8, line, " \r\t");
+            while (words.next()) |word| {
+                if (std.mem.startsWith(u8, word, "%%")) break;
+                if (!std.mem.eql(u8, word, expected.next() orelse return error.UnsupportedSyntax)) return error.UnsupportedSyntax;
+            }
         }
         const label = "Pele v" ++ reference_version;
         const width = @ceil(16 + metrics.width(label, 16, 0));

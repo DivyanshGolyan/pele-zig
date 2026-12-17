@@ -185,7 +185,7 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
     for (nodes) |node| bold = bold or node.style().font & 1 != 0 or text.hasBold(node.label);
     for (layout.graph.edges) |edge| bold = bold or text.hasBold(edge.label);
     const title = layout.graph.title;
-    try svg.begin(out, "flowchart", layout.width, layout.height, .{ .radius = radius, .title = title.len > 0, .bold = bold });
+    try svg.begin(out, "flowchart", layout.width, layout.height, .{ .use_max_width = layout.graph.use_max_width, .radius = radius, .title = title.len > 0, .bold = bold });
     if (title.len > 0) {
         try coords(out, "<text class=\"pele-title\" font-weight=\"var(--_tw)\" text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"#\" y=\"25.6\">", .{layout.width / 2});
         try svg.escape(out, title);

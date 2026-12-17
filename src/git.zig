@@ -89,7 +89,7 @@ const Graph = struct {
         return null;
     }
     fn parse(g: *Graph, a: std.mem.Allocator, source: S) !void {
-        if (source.len > 512 * 1024) return invalid;
+        if (source.len > 512 * 1024) return error.LimitExceeded;
         try g.lanes.append(a, .{ .name = "main" });
         var seq: usize = 0;
         var current: usize = 0;
@@ -140,7 +140,8 @@ const Graph = struct {
             const head = g.lanes.items[current].head;
             if (eq(cmd, "branch")) {
                 const name = try take(a, &s);
-                if (g.branch(name) != null or g.lanes.items.len >= 1024) return invalid;
+                if (g.branch(name) != null) return error.SemanticError;
+                if (g.lanes.items.len >= 1024) return error.LimitExceeded;
                 var order: i32 = 0;
                 if (s.len > 0) {
                     if (!std.mem.startsWith(u8, s, "order:")) return invalid;
@@ -151,7 +152,7 @@ const Graph = struct {
                 continue;
             }
             if (eq(cmd, "checkout") or eq(cmd, "switch")) {
-                current = g.branch(try take(a, &s)) orelse return invalid;
+                current = g.branch(try take(a, &s)) orelse return error.SemanticError;
                 if (s.len > 0) return invalid;
                 continue;
             }
@@ -160,9 +161,9 @@ const Graph = struct {
             if (!merge and !pick and !eq(cmd, "commit")) return invalid;
             var v = Commit{ .lane = current, .parents = .{ head, null }, .merge = merge, .kind = if (merge) .merge else if (pick) .@"cherry-pick" else .normal };
             if (merge) {
-                const other = g.branch(try take(a, &s)) orelse return invalid;
-                v.parents[1] = g.lanes.items[other].head orelse return invalid;
-                if (head == null or head == v.parents[1] or g.commits.items[head.?].lane == other) return invalid;
+                const other = g.branch(try take(a, &s)) orelse return error.SemanticError;
+                v.parents[1] = g.lanes.items[other].head orelse return error.SemanticError;
+                if (head == null or head == v.parents[1] or g.commits.items[head.?].lane == other) return error.SemanticError;
             }
             var parent: S = "";
             var tagged = false;
@@ -182,12 +183,12 @@ const Graph = struct {
                 } else if (eq(key, "type") and !pick) v.kind = if (eq(val, "REVERSE")) .reverse else if (eq(val, "HIGHLIGHT")) .highlight else if (eq(val, "NORMAL")) .normal else return invalid else return invalid;
             }
             if (pick) {
-                const target = g.find(v.id) orelse return invalid;
+                const target = g.find(v.id) orelse return error.SemanticError;
                 const src = g.commits.items[target];
-                if (src.lane == current or head == null or (src.merge and parent.len == 0)) return invalid;
+                if (src.lane == current or head == null or (src.merge and parent.len == 0)) return error.SemanticError;
                 if (parent.len > 0) {
-                    const p = g.find(parent) orelse return invalid;
-                    if (p != src.parents[0] and p != src.parents[1]) return invalid;
+                    const p = g.find(parent) orelse return error.SemanticError;
+                    if (p != src.parents[0] and p != src.parents[1]) return error.SemanticError;
                 }
                 v.parents[1] = target;
                 if (!tagged) try v.tags.append(a, try std.fmt.allocPrint(a, "cherry-pick:{s}{s}{s}", .{ v.id, if (src.merge) "|parent:" else "", if (src.merge) parent else "" }));
@@ -196,7 +197,7 @@ const Graph = struct {
             v.label = g.labels and !pick and (!merge or v.id.len > 0);
             const k = seq;
             seq += 1;
-            if (k >= 4096) return invalid;
+            if (k >= 4096) return error.LimitExceeded;
             if (v.id.len == 0) {
                 var salt: u32 = @intCast(k + 1);
                 while (true) : (salt +%= 0x9e3779b1) {
@@ -204,7 +205,7 @@ const Graph = struct {
                     if (g.find(v.id) == null) break;
                 }
             } else if (g.find(v.id)) |old| {
-                if (merge) return invalid;
+                if (merge) return error.SemanticError;
                 _ = g.commits.orderedRemove(old);
                 const last = g.commits.items.len;
                 for (g.commits.items) |*item| {
@@ -514,5 +515,5 @@ test "branch and merge preserve escaped id and message" {
     try std.testing.expect(r.height > r.width);
     try std.testing.expect(std.mem.find(u8, out.written(), "data-id=\"a&amp;b\"><title>&lt;msg&gt;</title>") != null);
     try std.testing.expect(std.mem.find(u8, out.written(), "pele-edge-merge") != null);
-    try std.testing.expectError(invalid, render(arena.allocator(), "gitGraph\nmerge missing", &out.writer));
+    try std.testing.expectError(error.SemanticError, render(arena.allocator(), "gitGraph\nmerge missing", &out.writer));
 }

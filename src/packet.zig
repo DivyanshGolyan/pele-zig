@@ -60,13 +60,14 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
         if (rest.len > 0 and !std.mem.startsWith(u8, rest, "%%")) return error.UnsupportedSyntax;
         const stop = if (c.take(&range, "+")) next + try integer(range) else blk: {
             const dash = std.mem.findScalar(u8, range, '-') orelse range.len;
-            if (try integer(range[0..dash]) != next) return error.UnsupportedSyntax;
+            if (try integer(range[0..dash]) != next) return error.SemanticError;
             break :blk if (dash == range.len) next + 1 else (try integer(range[dash + 1 ..])) + 1;
         };
-        if (stop <= next or stop > 10000 * columns) return error.UnsupportedSyntax;
+        if (stop <= next) return error.SemanticError;
+        if (stop > 10000 * columns) return error.LimitExceeded;
         while (next < stop) {
             const end = @min(stop, (next / columns + 1) * columns);
-            if (fields.items.len >= 50000 or label.len > budget) return error.UnsupportedSyntax;
+            if (fields.items.len >= 50000 or label.len > budget) return error.LimitExceeded;
             budget -= label.len;
             try fields.append(a, .{ .start = next, .end = end - 1, .label = label });
             next = end;
@@ -117,5 +118,7 @@ test "packet rows split at bit boundaries and reject gaps and expansion" {
     const meta = try render(a, "packet\n+33:'a'", &out);
     try std.testing.expectEqual(@as(f64, 113), meta.height);
     try std.testing.expect(std.mem.find(u8, out.buffered(), "data-id=\"32-32\"") != null);
-    for ([_]Text{ "packet\n1:'x'", "packet\n+0:'x'", "packet\n+4294967295:'x'" }) |s| try std.testing.expectError(error.UnsupportedSyntax, render(a, s, &out));
+    for ([_]Text{ "packet\n1:'x'", "packet\n+0:'x'" }) |s| try std.testing.expectError(error.SemanticError, render(a, s, &out));
+    try std.testing.expectError(error.UnsupportedSyntax, render(a, "packet\n+4294967295:'x'", &out));
+    try std.testing.expectError(error.LimitExceeded, render(a, "packet\n+320001:'x'", &out));
 }
