@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const coords = svg.coords;
@@ -48,7 +49,7 @@ const Edge = struct {
     loop: usize = 0,
 };
 const Graph = struct {
-    edge_limit: usize = 1024,
+    host_limit: usize = 1024,
     temp: Allocator,
     nodes: std.ArrayList(Node) = .empty,
     edges: std.ArrayList(Edge) = .empty,
@@ -224,7 +225,8 @@ const Graph = struct {
                 }
                 const targets = try g.operands(&s, parent, global, .task);
                 const count = sources.len * targets.len;
-                if (g.edges.items.len + count > g.edge_limit) return error.LimitExceeded;
+                if (g.edges.items.len + count > g.host_limit) return diag.limit(.edges, g.host_limit);
+                if (g.edges.items.len + count > 1024) return error.LimitExceeded;
                 labelBytes += count * label.len;
                 if (labelBytes > 262144) return unsupported;
                 for (sources) |from| for (targets) |to| {
@@ -765,7 +767,7 @@ pub fn render(temp: Allocator, source: Text, out: *Writer) !@import("root.zig").
     return renderWithLimit(temp, source, out, 1024);
 }
 pub fn renderWithLimit(temp: Allocator, source: Text, out: *Writer, limit: usize) !@import("root.zig").Metadata {
-    var g: Graph = .{ .temp = temp, .edge_limit = @min(1024, limit) };
+    var g: Graph = .{ .temp = temp, .host_limit = limit };
     try g.parse(source);
     try level(g, 0);
     const root = g.nodes.items[0];

@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const c = @import("chart_common.zig");
@@ -60,10 +61,13 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
         if (rest.len > 0 and !std.mem.startsWith(u8, rest, "%%")) return error.UnsupportedSyntax;
         const stop = if (c.take(&range, "+")) next + try integer(range) else blk: {
             const dash = std.mem.findScalar(u8, range, '-') orelse range.len;
-            if (try integer(range[0..dash]) != next) return error.SemanticError;
-            break :blk if (dash == range.len) next + 1 else (try integer(range[dash + 1 ..])) + 1;
+            const first = try integer(range[0..dash]);
+            const last = if (dash == range.len) first else try integer(range[dash + 1 ..]);
+            if (last < first) return diag.semantic("Packet block {d} - {d} is invalid. End must be greater than start.", .{ first, last });
+            if (first != next) return diag.semantic("Packet block {d} - {d} is not contiguous. It should start from {d}.", .{ first, last, next });
+            break :blk last + 1;
         };
-        if (stop <= next) return error.SemanticError;
+        if (stop <= next) return diag.semantic("Packet block {d} is invalid. Cannot have a zero bit field.", .{next});
         if (stop > 10000 * columns) return error.LimitExceeded;
         while (next < stop) {
             const end = @min(stop, (next / columns + 1) * columns);

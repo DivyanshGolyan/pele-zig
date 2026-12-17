@@ -35,7 +35,10 @@ pub fn main(init: std.process.Init) !void {
     const out = &output.interface;
     var svg = std.Io.Writer.Allocating.init(a);
     var trace = Trace{ .allocator = a };
+    var storage: [4096]u8 = undefined;
+    var diagnostic = pele.Diagnostic{ .buffer = &storage };
     const meta = pele.renderWithOptions(a, input.source, &svg.writer, .{
+        .diagnostic = &diagnostic,
         .responsive = input.responsive,
         .font_family = input.fontFamily,
         .font_family_mono = input.fontFamilyMono,
@@ -45,7 +48,7 @@ pub fn main(init: std.process.Init) !void {
         .measurer = if (input.measure) .{ .width = width, .context = &trace } else null,
         .now_ms = 1767225600000,
     }) catch |err| {
-        try std.json.Stringify.value(.{ .failure = @errorName(err) }, .{}, out);
+        try std.json.Stringify.value(.{ .failure = @errorName(err), .detail = diagnostic.detail }, .{}, out);
         return out.flush();
     };
     try std.json.Stringify.value(.{ .calls = trace.calls.items, .type = meta.type, .mermaidType = meta.mermaidType, .width = meta.width, .height = meta.height, .links = meta.links, .svg = svg.written() }, .{}, out);

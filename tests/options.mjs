@@ -8,6 +8,7 @@ function add(name, source, options = {}) {
 }
 
 for (const [name, source] of Object.entries({
+  unicodeEnd: '%% comment\ngraph TD\n  A[味🍎] -->  \n',
   empty: '', comment: '%% only a comment', unknown: 'noDiagram\nA',
   info: 'info something', direction: 'flowchart ZZ\nA --> B',
   dangling: 'graph TD\nA -->', label: 'graph LR\nA[open',
@@ -66,7 +67,8 @@ function expectedResult(source, { measure, ...options }) {
     return { ...result, calls };
   } catch (err) {
     if (!(err instanceof PeleError)) throw err;
-    return { failure: err.code };
+    const { message, code, type, mermaidType, line, column, snippet } = err;
+    return { failure: code, detail: { message, code, type, mermaidType, line, column, snippet } };
   }
 }
 
@@ -86,7 +88,8 @@ for (const { name, source, options } of cases) {
   const actual = JSON.parse(run.stdout);
   if (name.startsWith('reject/') && !expected.failure) throw new Error(`Oracle accepted ${name}`);
   if (expected.failure && actual.failure) {
-    if (errorCodes.get(actual.failure) === expected.failure) continue;
+    if (errorCodes.get(actual.failure) === expected.failure && isDeepStrictEqual(actual.detail, expected.detail)) continue;
+    console.error('expected', expected.detail, 'actual', actual.detail);
   } else if (isDeepStrictEqual(actual, expected)) continue;
   failed++;
   console.error(name, expected.failure ?? 'render', actual.failure ?? 'render');

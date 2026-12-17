@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const flow = @import("flowchart.zig");
 const mem = std.mem;
@@ -32,7 +33,7 @@ pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
 }
 
 pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize, measure_labels: bool) !flow.Graph {
-    var p: Parser = .{ .allocator = allocator, .rest = source, .edge_limit = @min(max_edges, edge_limit) };
+    var p: Parser = .{ .allocator = allocator, .rest = source, .host_limit = edge_limit };
     p.skipLines();
     var title: Text = "";
     var use_max_width = true;
@@ -74,7 +75,10 @@ pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize,
         if (try p.clusterStatement()) continue;
         if (!p.eat(";")) try p.statement();
     }
-    if (p.parent != null) return error.InvalidDiagram;
+    if (p.parent != null) {
+        diag.syntax(null, "Expecting 'end', got '$end'");
+        return error.InvalidDiagram;
+    }
     for (p.nodes.items) |*node| try p.sheet.resolve(allocator, &node.custom, true);
     for (p.edges.items) |*edge| try p.sheet.resolve(allocator, &edge.custom, false);
     const decode = @import("hierarchy_text.zig").decode;
@@ -91,7 +95,7 @@ pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize,
 const Parser = struct {
     allocator: mem.Allocator,
     rest: Text,
-    edge_limit: usize = max_edges,
+    host_limit: usize = max_edges,
     sheet: @import("flow_style.zig").Sheet = .{},
     ids: std.StringHashMapUnmanaged(usize) = .empty,
     nodes: std.ArrayList(flow.Node) = .empty,
@@ -169,12 +173,16 @@ const Parser = struct {
         const kind = p.until(whitespace ++ ";");
         if (kind.len == 0) return error.InvalidDiagram;
         if (!matches(kind, &.{ "flowchart", "graph" })) return error.UnsupportedSyntax;
+        const direction_token = p.rest;
         p.skip(horizontal);
         if (p.rest.len == 0 or p.eat("\n")) return .top_down;
         const dir = p.until(whitespace ++ ";");
         p.skip(horizontal);
         if (p.rest.len != 0 and !p.eat("\n") and !p.eat(";")) return error.InvalidDiagram;
-        return directionOf(dir);
+        return directionOf(dir) catch |err| {
+            if (err == error.InvalidDiagram) diag.syntax(direction_token, null);
+            return err;
+        };
     }
 
     fn directionOf(dir: Text) !flow.Direction {
@@ -199,7 +207,8 @@ const Parser = struct {
             const link = try p.edge();
             slot ^= 1;
             const to = try p.group(&buffers[slot]);
-            if (from.len > (p.edge_limit - p.edges.items.len) / to.len) return error.LimitExceeded;
+            if (from.len > (p.host_limit - p.edges.items.len) / to.len) return diag.limit(.edges, p.host_limit);
+            if (from.len > (max_edges - p.edges.items.len) / to.len) return error.LimitExceeded;
             try p.edges.ensureUnusedCapacity(p.allocator, from.len * to.len);
             for (from) |a| {
                 for (to) |b| p.edges.appendAssumeCapacity(.{ .from = a, .to = b, .minlen = link.minlen, .label = link.label, .id = link.id, .stroke = link.stroke, .start = link.start, .end = link.end });
@@ -247,7 +256,10 @@ const Parser = struct {
             "accTitle:", "accDescr:", "graph", "flowchart", "end",
         };
         if (matches(id, &reserved) or mem.startsWith(u8, id, "%%")) return error.UnsupportedSyntax;
-        if (id.len == 0) return error.InvalidDiagram;
+        if (id.len == 0) {
+            if (input.len == 0) diag.syntax(null, "Expecting 'NODE_STRING', got 'EOF'");
+            return error.InvalidDiagram;
+        }
         const index = try p.intern(id);
         if (p.parent != null and !p.nodes.items[index].cluster) p.nodes.items[index].parent = p.parent;
         const node = &p.nodes.items[index];
@@ -378,7 +390,10 @@ const Parser = struct {
 
     fn label(p: *Parser, close: Text) !Text {
         const text = if (p.starts("\"")) try p.quoted() else p.until("[](){}|\"");
-        if (text.len == 0 or !p.eat(close)) return error.InvalidDiagram;
+        if (text.len == 0 or !p.eat(close)) {
+            if (p.rest.len == 0 and mem.eql(u8, close, "]")) diag.syntax(null, "Expecting 'SQE', 'UNICODE_TEXT', 'TEXT', 'TAGSTART', got '$end'");
+            return error.InvalidDiagram;
+        }
         return p.plain(text);
     }
 

@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const metrics = @import("metrics.zig");
@@ -140,7 +141,7 @@ const Graph = struct {
             const head = g.lanes.items[current].head;
             if (eq(cmd, "branch")) {
                 const name = try take(a, &s);
-                if (g.branch(name) != null) return error.SemanticError;
+                if (g.branch(name) != null) return diag.semantic("Trying to create an existing branch. (Help: Either use a new name if you want create a new branch or try using \"checkout {s}\")", .{name});
                 if (g.lanes.items.len >= 1024) return error.LimitExceeded;
                 var order: i32 = 0;
                 if (s.len > 0) {
@@ -152,7 +153,8 @@ const Graph = struct {
                 continue;
             }
             if (eq(cmd, "checkout") or eq(cmd, "switch")) {
-                current = g.branch(try take(a, &s)) orelse return error.SemanticError;
+                const name = try take(a, &s);
+                current = g.branch(name) orelse return diag.semantic("Trying to checkout branch which is not yet created. (Help try using \"branch {s}\")", .{name});
                 if (s.len > 0) return invalid;
                 continue;
             }
@@ -161,9 +163,14 @@ const Graph = struct {
             if (!merge and !pick and !eq(cmd, "commit")) return invalid;
             var v = Commit{ .lane = current, .parents = .{ head, null }, .merge = merge, .kind = if (merge) .merge else if (pick) .@"cherry-pick" else .normal };
             if (merge) {
-                const other = g.branch(try take(a, &s)) orelse return error.SemanticError;
-                v.parents[1] = g.lanes.items[other].head orelse return error.SemanticError;
-                if (head == null or head == v.parents[1] or g.commits.items[head.?].lane == other) return error.SemanticError;
+                const name = try take(a, &s);
+                const branch_name = g.lanes.items[current].name;
+                if (head != null and eq(g.lanes.items[g.commits.items[head.?].lane].name, name)) return diag.semantic("Cannot merge branch '{s}' into itself.", .{name});
+                if (eq(name, branch_name)) return diag.semantic("Incorrect usage of \"merge\". Cannot merge a branch to itself", .{});
+                if (head == null) return diag.semantic("Incorrect usage of \"merge\". Current branch ({s})has no commits", .{branch_name});
+                const other = g.branch(name) orelse return diag.semantic("Incorrect usage of \"merge\". Branch to be merged ({s}) does not exist", .{name});
+                v.parents[1] = g.lanes.items[other].head orelse return diag.semantic("Incorrect usage of \"merge\". Branch to be merged ({s}) has no commits", .{name});
+                if (head == v.parents[1]) return diag.semantic("Incorrect usage of \"merge\". Both branches have same head", .{});
             }
             var parent: S = "";
             var tagged = false;
@@ -183,7 +190,7 @@ const Graph = struct {
                 } else if (eq(key, "type") and !pick) v.kind = if (eq(val, "REVERSE")) .reverse else if (eq(val, "HIGHLIGHT")) .highlight else if (eq(val, "NORMAL")) .normal else return invalid else return invalid;
             }
             if (pick) {
-                const target = g.find(v.id) orelse return error.SemanticError;
+                const target = g.find(v.id) orelse return diag.semantic("Incorrect usage of \"cherryPick\". Source commit id should exist and provided", .{});
                 const src = g.commits.items[target];
                 if (src.lane == current or head == null or (src.merge and parent.len == 0)) return error.SemanticError;
                 if (parent.len > 0) {

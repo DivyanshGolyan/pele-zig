@@ -56,7 +56,10 @@ pub fn render(scratch: std.mem.Allocator, source: []const u8, out: *std.Io.Write
 
 const OutputLimit = @import("output_limit.zig");
 pub const TextMeasurer = metrics.TextMeasurer;
+const diag = @import("diagnostic.zig");
+pub const Diagnostic = diag.Diagnostic;
 pub const Options = struct {
+    diagnostic: ?*Diagnostic = null,
     measurer: ?TextMeasurer = null,
     responsive: ?bool = null,
     font_family: ?[]const u8 = null,
@@ -68,8 +71,10 @@ pub const Options = struct {
 };
 
 pub fn renderWithOptions(scratch: std.mem.Allocator, source: []const u8, out: *std.Io.Writer, options: Options) !Metadata {
+    const diagnostics = diag.begin(options.diagnostic, source);
+    defer diagnostics.restore();
     if (!std.unicode.utf8ValidateSlice(source)) return error.InvalidDiagram;
-    if (source.len > options.limit and OutputLimit.units(source) > options.limit) return error.LimitExceeded;
+    if (source.len > options.limit and OutputLimit.units(source) > options.limit) return diag.limit(.source, options.limit);
     const measurement = metrics.useMeasurer(options.measurer);
     defer measurement.restore();
     const previous = svg.presentation;
@@ -80,11 +85,12 @@ pub fn renderWithOptions(scratch: std.mem.Allocator, source: []const u8, out: *s
     var arena = std.heap.ArenaAllocator.init(scratch);
     defer arena.deinit();
     var result = renderInArena(arena.allocator(), source, &bounded.writer, options) catch |err| {
-        if (bounded.exceeded) return error.LimitExceeded;
+        if (bounded.exceeded) return diag.limit(.output, options.output_limit);
+        if (err == error.UnsupportedDiagram) diag.unknown();
         return err;
     };
     bounded.writer.flush() catch |err| {
-        if (bounded.exceeded) return error.LimitExceeded;
+        if (bounded.exceeded) return diag.limit(.output, options.output_limit);
         return err;
     };
     if (result.links.len > 0) {
@@ -148,7 +154,10 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
             var words = std.mem.tokenizeAny(u8, line, " \r\t");
             while (words.next()) |word| {
                 if (std.mem.startsWith(u8, word, "%%")) break;
-                if (!std.mem.eql(u8, word, expected.next() orelse return error.UnsupportedSyntax)) return error.UnsupportedSyntax;
+                if (!std.mem.eql(u8, word, expected.next() orelse "")) {
+                    diag.syntax(word, null);
+                    return error.UnsupportedSyntax;
+                }
             }
         }
         const label = "Pele v" ++ reference_version;
@@ -289,4 +298,23 @@ test "detection checks a family without parsing the graph" {
     try std.testing.expectEqualStrings("flowchart", detectType(source).?);
     try std.testing.expectEqualStrings("flowchart-v2", detectSource(source).?.mermaidType);
     try std.testing.expect(!supports("unknown syntax"));
+}
+
+test "a diagnostic borrows caller storage, resets between calls and never masks writer failure" {
+    const a = std.testing.allocator;
+    var bytes: [256]u8 = undefined;
+    var d = Diagnostic{ .buffer = &bytes };
+    const options = Options{ .diagnostic = &d };
+    var tiny = std.Io.Writer.fixed(&.{});
+    try std.testing.expectError(error.InvalidDiagram, renderWithOptions(a, "graph TD\nA[🍎] -->", &tiny, options));
+    try std.testing.expectEqual(@as(usize, 2), d.detail.?.line);
+    try std.testing.expectEqual(@as(usize, 10), d.detail.?.column);
+    try std.testing.expectEqualStrings("A[🍎] -->\n---------^", d.detail.?.snippet);
+    try std.testing.expectError(error.WriteFailed, renderWithOptions(a, "info", &tiny, options));
+    try std.testing.expect(d.detail == null);
+    d.buffer = bytes[0..1];
+    try std.testing.expectError(error.UnsupportedDiagram, renderWithOptions(a, "", &tiny, options));
+    try std.testing.expect(d.insufficient_buffer and d.detail == null);
+    try std.testing.expectError(error.WriteFailed, renderWithOptions(a, "info", &tiny, options));
+    try std.testing.expect(!d.insufficient_buffer and d.detail == null);
 }

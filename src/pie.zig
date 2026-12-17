@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const c = @import("chart_common.zig");
@@ -52,7 +53,10 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
         var t = line;
         const raw = try c.quoted(a, &t);
         if (!c.take(&t, ":")) return error.UnsupportedSyntax;
-        const value = try c.number(c.trim(t[0 .. std.mem.find(u8, t, "%%") orelse t.len]));
+        const value = c.number(c.trim(t[0 .. std.mem.find(u8, t, "%%") orelse t.len])) catch |err| {
+            if (t.len > 0 and std.ascii.isAlphabetic(t[0])) diag.syntax(t, null);
+            return err;
+        };
         if (value < 0 or list.items.len >= 10000) return error.UnsupportedSyntax;
         if ((try seen.getOrPut(a, raw)).found_existing) continue;
         const id = try c.decode(a, raw);
