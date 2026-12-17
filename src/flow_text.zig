@@ -66,6 +66,7 @@ const Lines = struct {
     size: f64,
     font: u8 = 0,
     pending: ?Spans = null,
+    wrap: bool = true,
 
     fn init(raw: Text, size: f64) Lines {
         const rich = markdown(raw);
@@ -79,6 +80,7 @@ const Lines = struct {
             self.rest = if (end < rest.len) rest[end + 1 ..] else null;
             break :blk Spans{ .rest = std.mem.trim(u8, rest[0..end], " \t\r"), .rich = self.rich };
         };
+        if (!self.wrap) return line;
         self.pending = null;
         var spans = line;
         var width: f64 = 0;
@@ -119,8 +121,24 @@ pub fn measure(raw: Text, size: f64) Size {
     return measureStyled(raw, size, 0);
 }
 pub fn measureStyled(raw: Text, size: f64, font: u8) Size {
+    return measureLines(raw, size, font, true);
+}
+
+// Pele measures complete spans before considering word breaks. Reuse that result
+// through routing and SVG output when the host's measurements fit.
+pub fn prepare(a: std.mem.Allocator, raw: Text, size: f64, font: u8) !?*const Size {
+    if (raw.len == 0) return null;
+    const result = measureLines(raw, size, font, false);
+    if (result.w > metrics.flowchartWrap()) return null;
+    const saved = try a.create(Size);
+    saved.* = result;
+    return saved;
+}
+
+fn measureLines(raw: Text, size: f64, font: u8, wrap: bool) Size {
     if (raw.len == 0) return .{};
     var lines = Lines.init(raw, size);
+    lines.wrap = wrap;
     lines.font = font;
     var m = Size{ .shared = 3 };
     while (lines.next()) |line| {
@@ -146,9 +164,14 @@ fn attrs(out: *Writer, style: u8) !void {
 }
 
 pub fn draw(out: *Writer, raw: Text, size: f64, x: f64, y: f64, attributes: Text) !void {
+    return drawMeasured(out, raw, size, x, y, attributes, null);
+}
+
+pub fn drawMeasured(out: *Writer, raw: Text, size: f64, x: f64, y: f64, attributes: Text, saved: ?*const Size) !void {
     if (raw.len == 0) return;
-    const m = measure(raw, size);
+    const m = if (saved) |value| value.* else measure(raw, size);
     var lines = Lines.init(raw, size);
+    lines.wrap = saved == null;
     var baseline = y - m.h / 2 + m.lh / 2 + size * 0.35;
     try out.writeAll("<text");
     try out.writeAll(attributes);

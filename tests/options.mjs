@@ -32,7 +32,7 @@ for (const delta of [-1, 0]) {
   add(`agents/${delta}`, 'agentflow-beta TB\nstart --> process --> finish', { maxEdges: 2 + delta });
 }
 for (const [name, source] of Object.entries({
-  flow, info: 'info', unicode, styled: 'graph LR\nA["`**Bold** and *italic*`"] --> B',
+  repeated: 'graph TD\nA[Hello] -->|to| B[Hello]', flow, info: 'info', unicode, styled: 'graph LR\nA["`**Bold** and *italic*`"] --> B',
   pie: 'pie title Fruit\n"Apple": 3\n"Orange": 2',
   sequence: 'sequenceDiagram\nA->>B: Hello',
 })) {
@@ -54,16 +54,16 @@ add('config/packet', '---\nconfig:\n  packet:\n    showBits: false\n    bitsPerR
 add('config/comment', '%% host comment\ninfo');
 
 function expectedResult(source, { measure, ...options }) {
-  let measured = false;
+  const calls = [];
   if (measure) options.measurer = {
     width(text, size, style) {
-      measured = true;
+      calls.push({ text, size, style });
       return Buffer.byteLength(text) * size / 2 + style;
     },
   };
   try {
     const result = render(source, options);
-    return { ...result, measured };
+    return { ...result, calls };
   } catch (err) {
     if (!(err instanceof PeleError)) throw err;
     return { failure: err.code };
@@ -90,7 +90,8 @@ for (const { name, source, options } of cases) {
   } else if (isDeepStrictEqual(actual, expected)) continue;
   failed++;
   console.error(name, expected.failure ?? 'render', actual.failure ?? 'render');
-  if (actual.svg && expected.svg) {
+  if (!isDeepStrictEqual(expected.calls, actual.calls)) console.error('expected', expected.calls, 'actual', actual.calls);
+  if (actual.svg && expected.svg && actual.svg !== expected.svg) {
     let i = 0;
     while (i < expected.svg.length && actual.svg[i] === expected.svg[i]) i++;
     console.error('expected', expected.svg.slice(i, i + 80), 'actual', actual.svg.slice(i, i + 80));

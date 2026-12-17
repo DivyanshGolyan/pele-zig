@@ -270,7 +270,7 @@ pub fn label(out: *W, text: Text, x: f64, y: f64) !void {
     try svg.escape(out, text);
     try out.writeAll("</text>");
 }
-pub fn legend(out: *W, id: Text, text: Text, i: usize, x: f64, y: f64, radar: bool) !void {
+pub fn legend(out: *W, id: Text, text: Text, i: usize, x: f64, y: f64, radar: bool, text_width: f64) !void {
     try out.writeAll("<g class=\"pele-legend-item\" data-id=\"");
     try svg.escape(out, id);
     try svg.coords(out, "\"><rect x=\"#\" y=\"#\" width=\"12\" height=\"12\" rx=\"2\" fill=\"", .{ x, y - 6 });
@@ -280,7 +280,7 @@ pub fn legend(out: *W, id: Text, text: Text, i: usize, x: f64, y: f64, radar: bo
         try series(out, i);
     }
     try out.writeAll("\"/>");
-    try label(out, text, x + 20 + width(text, 14, 0) / 2, y);
+    try label(out, text, x + 20 + text_width / 2, y);
     try out.writeAll("</g>");
 }
 

@@ -691,7 +691,6 @@ const Diagram = struct {
                 } else {
                     const j = std.mem.findScalar(u8, s, ':') orelse return unsupported;
                     const head = trim(s[0..j]);
-                    e.label = try d.text(s[j + 1 ..], 14);
                     if (eq(key, "note")) {
                         if (head.len < 4) return unsupported;
                         e.tag = .note;
@@ -734,6 +733,7 @@ const Diagram = struct {
                         }
                         current = @floor((current + step) * 100 + 0.5) / 100;
                     }
+                    e.label = try d.text(s[j + 1 ..], 14);
                 }
                 try d.events.append(d.alloc, e);
                 if (action != 0) try d.events.append(d.alloc, .{ .tag = if (action == '+') .start else .stop, .a = if (action == '+') e.b else e.a });

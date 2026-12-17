@@ -28,10 +28,10 @@ const shapes = [_]ShapeSyntax{
 
 /// The arena owns the graph arrays. IDs and unescaped labels borrow the source.
 pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
-    return parseWithLimit(allocator, source, max_edges);
+    return parseWithLimit(allocator, source, max_edges, false);
 }
 
-pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize) !flow.Graph {
+pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize, measure_labels: bool) !flow.Graph {
     var p: Parser = .{ .allocator = allocator, .rest = source, .edge_limit = @min(max_edges, edge_limit) };
     p.skipLines();
     var title: Text = "";
@@ -80,6 +80,11 @@ pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize)
     const decode = @import("hierarchy_text.zig").decode;
     for (p.nodes.items) |*node| node.label = try @import("flow_text.zig").withoutIcons(allocator, try decode(allocator, node.label));
     for (p.edges.items) |*edge| edge.label = try decode(allocator, edge.label);
+    if (measure_labels) {
+        const text = @import("flow_text.zig");
+        for (p.nodes.items) |*node| node.measured = try text.prepare(allocator, node.label, node.style().size, node.style().font);
+        for (p.edges.items) |*edge| edge.measured = try text.prepare(allocator, edge.label, 14, 0);
+    }
     return .{ .use_max_width = use_max_width, .styled = p.sheet.active, .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
 }
 

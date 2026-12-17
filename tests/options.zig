@@ -12,9 +12,16 @@ const Input = struct {
     measure: bool = false,
 };
 
+const Trace = struct {
+    const Call = struct { text: []const u8, size: f64, style: u8 };
+    allocator: std.mem.Allocator,
+    calls: std.ArrayList(Call) = .empty,
+};
+
 fn width(ctx: ?*anyopaque, text: []const u8, size: f64, style: u8) f64 {
-    const calls: *usize = @ptrCast(@alignCast(ctx.?));
-    calls.* += 1;
+    const trace: *Trace = @ptrCast(@alignCast(ctx.?));
+    const copy = trace.allocator.dupe(u8, text) catch @panic("test allocation");
+    trace.calls.append(trace.allocator, .{ .text = copy, .size = size, .style = style }) catch @panic("test allocation");
     return @as(f64, @floatFromInt(text.len)) * size / 2 + @as(f64, @floatFromInt(style));
 }
 
@@ -27,7 +34,7 @@ pub fn main(init: std.process.Init) !void {
     var output = std.Io.File.stdout().writerStreaming(init.io, &buffer);
     const out = &output.interface;
     var svg = std.Io.Writer.Allocating.init(a);
-    var calls: usize = 0;
+    var trace = Trace{ .allocator = a };
     const meta = pele.renderWithOptions(a, input.source, &svg.writer, .{
         .responsive = input.responsive,
         .font_family = input.fontFamily,
@@ -35,12 +42,12 @@ pub fn main(init: std.process.Init) !void {
         .max_edges = input.maxEdges,
         .limit = input.limit,
         .output_limit = input.outputLimit,
-        .measurer = if (input.measure) .{ .width = width, .context = &calls } else null,
+        .measurer = if (input.measure) .{ .width = width, .context = &trace } else null,
         .now_ms = 1767225600000,
     }) catch |err| {
         try std.json.Stringify.value(.{ .failure = @errorName(err) }, .{}, out);
         return out.flush();
     };
-    try std.json.Stringify.value(.{ .measured = calls > 0, .type = meta.type, .mermaidType = meta.mermaidType, .width = meta.width, .height = meta.height, .links = meta.links, .svg = svg.written() }, .{}, out);
+    try std.json.Stringify.value(.{ .calls = trace.calls.items, .type = meta.type, .mermaidType = meta.mermaidType, .width = meta.width, .height = meta.height, .links = meta.links, .svg = svg.written() }, .{}, out);
     try out.flush();
 }

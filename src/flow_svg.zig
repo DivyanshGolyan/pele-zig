@@ -157,7 +157,7 @@ fn edges(out: *Writer, layout: flow.Layout) !void {
         labels = true;
         const x = if (layout.labels.len > 0) layout.labels[i].x else (route[1].x + route[2].x) / 2;
         const y = if (layout.labels.len > 0) layout.labels[i].y else (route[1].y + route[2].y) / 2;
-        const label = text.measure(edge.label, 14);
+        const label = if (edge.measured) |m| m.* else text.measure(edge.label, 14);
         const width = label.w + 8;
         try out.writeAll("<g class=\"pele-edge-label\" data-id=\"");
         try edgeId(out, graph, i);
@@ -169,7 +169,7 @@ fn edges(out: *Writer, layout: flow.Layout) !void {
             try out.writeAll("</text></g>");
         } else {
             try coords(out, "\"><rect x=\"#\" y=\"#\" width=\"#\" height=\"#\" rx=\"3\" fill=\"var(--_bg)\"/>", .{ x - width / 2, y - label.h / 2, width, label.h });
-            try text.draw(out, edge.label, 14, x, y, "");
+            try text.drawMeasured(out, edge.label, 14, x, y, "", edge.measured);
             try out.writeAll("</g>");
         }
     }
@@ -209,7 +209,7 @@ pub fn write(out: *Writer, layout: flow.Layout) !void {
         try node.click.begin(out);
         if (node.asset) |asset| try asset.draw(out, box.height) else try styles.draw(out, node, box);
         if (node.label.len != 0 and shapes.hasLabel(node.shape)) if (node.style().ink.len == 0 and !node.style().internal and node.style().text.len == 0 and node.style().font == 0 and node.style().size == 16 and node.click.href.len == 0) {
-            try text.draw(out, node.label, 16, 0, @import("layout.zig").nodeSize(node).dy, " class=\"pele-label\"");
+            try text.drawMeasured(out, node.label, 16, 0, @import("layout.zig").nodeSize(node).dy, " class=\"pele-label\"", node.measured);
         } else try styles.label(out, node, @import("layout.zig").nodeSize(node).dy);
         if (node.click.href.len != 0) try out.writeAll("</a>");
         try out.writeAll("</g>");

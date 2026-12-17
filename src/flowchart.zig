@@ -68,6 +68,7 @@ pub const Node = struct {
         return self.custom orelse &.{};
     }
     custom: ?*Style = null,
+    measured: ?*const @import("flow_text.zig").Size = null,
 
     click: @import("flow_links.zig").Click = .{},
     id: []const u8,
@@ -86,6 +87,7 @@ pub const Edge = struct {
         return self.custom orelse &.{};
     }
     custom: ?*Style = null,
+    measured: ?*const @import("flow_text.zig").Size = null,
 
     linear: bool = false,
     minlen: usize = 1,

@@ -245,7 +245,7 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
     }
     if (legend) {
         try out.writeAll("<g class=\"pele-legend\" font-size=\"14\">");
-        for (curves, 0..) |curve, i| try c.legend(out, curve.name.id, curve.name.label, i, lx, ly + c.f(i) * 26 + 13, true);
+        for (curves, 0..) |curve, i| try c.legend(out, curve.name.id, curve.name.label, i, lx, ly + c.f(i) * 26 + 13, true, c.width(curve.name.label, 14, 0));
         try out.writeAll("</g>");
     }
     try out.writeAll("</g></svg>");

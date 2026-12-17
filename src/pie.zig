@@ -4,7 +4,7 @@ const c = @import("chart_common.zig");
 const Text = c.Text;
 const W = std.Io.Writer;
 const pi = std.math.pi;
-const Slice = struct { id: Text, text: Text, value: f64, start: f64 = 0, end: f64 = 0, pct: Text = "", outside: bool = false, x: f64 = 0, y: f64 = 0 };
+const Slice = struct { id: Text, text: Text, value: f64, text_width: f64, pct_width: f64 = 0, start: f64 = 0, end: f64 = 0, pct: Text = "", outside: bool = false, x: f64 = 0, y: f64 = 0 };
 fn linear(v: f64) f64 {
     return if (v <= 0.04045) v / 12.92 else std.math.pow(f64, (v + 0.055) / 1.055, 2.4);
 }
@@ -38,7 +38,7 @@ fn arc(out: *W, s: Slice, hole: f64) !void {
     try out.writeByte('Z');
 }
 fn clear(prev: []const Slice, x: f64, y: f64, w: f64) bool {
-    for (prev) |p| if (p.outside and @abs(y - p.y) < 16 and @abs(x - p.x) < (w + c.width(p.pct, 14, 0)) / 2 + 2) return false;
+    for (prev) |p| if (p.outside and @abs(y - p.y) < 16 and @abs(x - p.x) < (w + p.pct_width) / 2 + 2) return false;
     return true;
 }
 pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").Metadata {
@@ -57,18 +57,20 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
         if ((try seen.getOrPut(a, raw)).found_existing) continue;
         const id = try c.decode(a, raw);
         const text = c.trim(if (show) try std.fmt.allocPrint(a, "{s} [{d}]", .{ id, value }) else id);
-        lw = @max(lw, 20 + c.width(text, 14, 0));
+        const text_width = c.width(text, 14, 0);
+        lw = @max(lw, 20 + text_width);
         sum += value;
-        try list.append(a, .{ .id = id, .value = value, .text = text });
+        try list.append(a, .{ .id = id, .value = value, .text = text, .text_width = text_width });
     }
     if (!std.math.isFinite(sum)) return error.UnsupportedSyntax;
     const pos = in.num("textPosition", 0.75, 0, 2);
     const r: f64 = if (pos <= 1) 120 * pos else 90;
     const hole = in.num("donutHole", 0, 0, 1);
     const slices = list.items;
+    const title_width = if (in.title.len == 0) 0 else c.width(in.title, 16, 1);
     var angle: f64 = 0;
     var diameter: f64 = 240;
-    for (slices, 0..) |*s, i| {
+    for (slices) |*s| {
         if (sum == 0) break;
         const share = s.value / sum;
         if (share * 100 < 1) continue;
@@ -76,13 +78,16 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
         angle += share * pi * 2;
         s.end = angle;
         s.pct = try std.fmt.allocPrint(a, "{d}%", .{@round(share * 100)});
-        const w = c.width(s.pct, 14, 0);
-        s.outside = share < 0.5 and 2 * r * @sin(share * pi) < w + 6;
-        var at = (s.start + angle) / 2;
+        s.outside = share < 0.5 and 2 * r * @sin(share * pi) < c.width(s.pct, 14, 0) + 6;
+    }
+    for (slices, 0..) |*s, i| {
+        if (s.pct.len == 0) continue;
+        var at = (s.start + s.end) / 2;
         if (s.outside) {
+            s.pct_width = c.width(s.pct, 14, 0);
             diameter = 296;
             for (0..360) |_| {
-                if (clear(slices[0..i], 134 * @sin(at), -134 * @cos(at), w)) break;
+                if (clear(slices[0..i], 134 * @sin(at), -134 * @cos(at), s.pct_width)) break;
                 at += 2.0 / 134.0;
             }
         }
@@ -107,7 +112,7 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
         w = @max(w, lw);
         if (lh > 0) h += 20 + lh;
     }
-    w = @max(w, c.width(in.title, 16, 1));
+    w = @max(w, title_width);
     const cx = 8 + (if (left) lw + 32 + diameter / 2 else if (right) diameter / 2 else w / 2);
     const cy = 8 + th + (if (top) lh + 20 + diameter / 2 else if (stacked) diameter / 2 else h / 2);
     const meta = try in.begin(out, "pie", @ceil(w + 16), @ceil(h + th + 16), false);
@@ -145,7 +150,7 @@ pub fn render(a: std.mem.Allocator, source: Text, out: *W) !@import("root.zig").
         const lx = if (right) cx + diameter / 2 + 32 else if (left) @as(f64, 8) else if (center) cx - lw / 2 else 8 + (w - lw) / 2;
         const ly = if (center) cy - lh / 2 else 8 + th + (if (left or right) (h - lh) / 2 else if (top) 0 else diameter + 20);
         try out.writeAll("<g class=\"pele-legend\" font-size=\"14\">");
-        for (slices, 0..) |s, i| try c.legend(out, s.id, s.text, i, lx, ly + c.f(i) * 26 + 13, false);
+        for (slices, 0..) |s, i| try c.legend(out, s.id, s.text, i, lx, ly + c.f(i) * 26 + 13, false, s.text_width);
         try out.writeAll("</g>");
     }
     try out.writeAll("</svg>");

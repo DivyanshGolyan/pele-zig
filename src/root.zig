@@ -158,7 +158,7 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
         return .{ .type = "info", .mermaidType = "info", .width = width, .height = 40 };
     }
     if (!std.mem.eql(u8, kind, "flowchart") and !std.mem.eql(u8, kind, "graph")) return error.UnsupportedDiagram;
-    const graph = try @import("parser.zig").parseWithLimit(temp, body, options.max_edges);
+    const graph = try @import("parser.zig").parseWithLimit(temp, body, options.max_edges, options.measurer != null);
     const layout = try layoutFlowchart(temp, graph);
     try writeFlowchart(out, layout);
     return .{ .type = "flowchart", .mermaidType = "flowchart-v2", .links = try @import("flow_links.zig").collect(temp, graph.nodes), .width = layout.width, .height = layout.height };
