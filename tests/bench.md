@@ -100,3 +100,19 @@ At `ddc0343` all four modes produced 520 PNGs, including all 13 swimlane example
 | Expanded dark | 1,398,778 | ishikawa:0 | 8.00 / 8.33 |
 
 The example was a four-input, three-output flowchart with a shared center. Each row uses 186 warm conversions across six processes on a shared M1 Pro (Zig 0.17.1 ReleaseFast). These peaks exclude allocator overhead, stack, process footprint and terminal memory. Timings describe that example, not tail latency across the corpus.
+
+## Bounded native qualification
+
+Build the probe as above. On macOS or Linux run each variant from the checkout root.
+
+```sh
+for mode in light dark expanded expanded-dark; do
+    python3 tests/bench.py --rui --qualify "$mode" > ".zig-cache/$mode.tsv" || exit 1
+done
+```
+
+The whitespace-separated output has a header. Each run starts a new process per mode (`Q` for normal, `C` for a synthetic cancellation deadline). Five runs alternate fixture order. Each process handles all 522 fixtures and eight generated stress inputs serially. The awake timer covers `renderPng` through return, including the instrumented allocator. It excludes PNG validation, I/O, caller cleanup and process startup. For warm latency, omit the first job of each process and calculate nearest-rank p95 over successful corpus jobs. Stress names have no colon. Report failures separately. The driver checks corpus statuses, PNG structure and repeated output hashes.
+
+Both channels use the page allocator. The graph cap is 512 KiB and the image cap is 4 MiB. `peak` measures simultaneous requested bytes. `graph` and `image` are independent highs and may occur at different times. The image channel includes the SVG writer, paint buffers and PNG. Every job must return to zero after cleanup. Child `ru_maxrss` on stderr includes process baseline and probe buffers (bytes on macOS, KiB on Linux). This does not measure Rui's incremental RSS.
+
+`gap_ns` records the longest interval between entry, allocator capacity checks and return. In C mode the allocator denies requests from 1 ms onward. `OutOfMemory` can mean cancellation or a cap. A job may finish before the deadline or complete without another allocation. Use `max(0, elapsed_ns - 1000000)` for time past the deadline through renderer return. Neither metric includes worker scheduling or Rui's stale-result handling.

@@ -14,6 +14,23 @@ const Bytes = struct {
 const Meter = struct {
     live: Bytes = .{},
     peak: Bytes = .{},
+    highs: Bytes = .{},
+    probe: ?*Probe = null,
+};
+
+const Probe = struct {
+    io: std.Io,
+    start: std.Io.Timestamp,
+    last: std.Io.Timestamp,
+    gap: i96 = 0,
+    deadline: ?i96,
+
+    fn poll(self: *Probe) i96 {
+        const now = std.Io.Timestamp.now(self.io, .awake);
+        self.gap = @max(self.gap, self.last.durationTo(now).toNanoseconds());
+        self.last = now;
+        return self.start.durationTo(now).toNanoseconds();
+    }
 };
 
 const Channel = struct {
@@ -24,28 +41,40 @@ const Channel = struct {
     fn allocator(c: *Channel) Allocator {
         return .{ .ptr = c, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
     }
+    fn fits(c: *Channel, old: usize, len: usize) bool {
+        const probe = c.meter.probe orelse return true;
+        const live = if (c.image) c.meter.live.image else c.meter.live.graph;
+        const limit: usize = if (c.image) 4 * 1024 * 1024 else 512 * 1024;
+        if (len > limit - (live - old)) return false;
+        const elapsed = probe.poll();
+        return elapsed < (probe.deadline orelse std.math.maxInt(i96));
+    }
     fn update(c: *Channel, old: usize, new: usize, _: [*]u8) void {
         const m = c.meter;
         const live = if (c.image) &m.live.image else &m.live.graph;
         live.* = live.* - old + new;
+        m.highs.graph = @max(m.highs.graph, m.live.graph);
+        m.highs.image = @max(m.highs.image, m.live.image);
         if (m.live.total() > m.peak.total()) {
             m.peak = m.live;
         }
     }
     fn alloc(ctx: *anyopaque, len: usize, a: Alignment, ra: usize) ?[*]u8 {
         const c: *Channel = @ptrCast(@alignCast(ctx));
+        if (!c.fits(0, len)) return null;
         const ptr = c.base.rawAlloc(len, a, ra) orelse return null;
         c.update(0, len, ptr);
         return ptr;
     }
     fn resize(ctx: *anyopaque, buf: []u8, a: Alignment, len: usize, ra: usize) bool {
         const c: *Channel = @ptrCast(@alignCast(ctx));
-        if (!c.base.rawResize(buf, a, len, ra)) return false;
+        if (!c.fits(buf.len, len) or !c.base.rawResize(buf, a, len, ra)) return false;
         c.update(buf.len, len, buf.ptr);
         return true;
     }
     fn remap(ctx: *anyopaque, buf: []u8, a: Alignment, len: usize, ra: usize) ?[*]u8 {
         const c: *Channel = @ptrCast(@alignCast(ctx));
+        if (!c.fits(buf.len, len)) return null;
         const ptr = c.base.rawRemap(buf, a, len, ra) orelse return null;
         c.update(buf.len, len, ptr);
         return ptr;
@@ -125,6 +154,22 @@ pub fn main(init: std.process.Init) !void {
         var m: Meter = .{};
         var graph: Channel = .{ .base = a, .meter = &m, .image = false };
         var image: Channel = .{ .base = a, .meter = &m, .image = true };
+        if (record[0] == 'Q' or record[0] == 'C') {
+            graph.base = std.heap.page_allocator;
+            image.base = std.heap.page_allocator;
+            const start = std.Io.Timestamp.now(init.io, .awake);
+            var probe: Probe = .{ .io = init.io, .start = start, .last = start, .deadline = if (record[0] == 'C') 1_000_000 else null };
+            m.probe = &probe;
+            const result = pele.renderPng(graph.allocator(), image.allocator(), source, options);
+            const elapsed = probe.poll();
+            const status = if (result) |_| "ok" else |err| @errorName(err);
+            const png = result catch &.{};
+            try w.print("{s} {d} {d} {d} {d} {d} {d}\n", .{ status, m.peak.total(), m.highs.graph, m.highs.image, png.len, elapsed, probe.gap });
+            try w.writeAll(png);
+            if (result) |data| image.allocator().free(data) else |_| {}
+            if (m.live.total() != 0) return error.Leak;
+            continue;
+        }
         if (record[0] == 'S') {
             var buffer: [4096]u8 = undefined;
             var sink = std.Io.Writer.Discarding.init(&buffer);

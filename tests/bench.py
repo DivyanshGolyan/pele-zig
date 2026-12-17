@@ -1,5 +1,6 @@
 """Run from the repo root after building .zig-cache/bench (see bench.md)."""
 import argparse
+import hashlib
 import os
 import collections
 import io
@@ -16,6 +17,7 @@ parser.add_argument('variant', nargs='?', default='light', choices=['light', 'da
 parser.add_argument('--rui', action='store_true', help='Use Rui direct colors and monospace text')
 parser.add_argument('--details', action='store_true', help='Print each corpus result and raw timing sample')
 parser.add_argument('--example', type=pathlib.Path, help='Time an additional Mermaid input')
+parser.add_argument('--qualify', action='store_true', help='Probe bounded native renders and cancellation')
 args = parser.parse_args()
 variant = args.variant
 env = {k: v for k, v in os.environ.items() if k not in ('PELE_DARK', 'PELE_EXPANDED', 'PELE_RUI')}
@@ -79,6 +81,55 @@ for path in sorted(pathlib.Path('tests/corpus').glob('*-docs.json')):
         fixtures[f'{family}:{i}'] = source
 if len(fixtures) != 522:
     raise ValueError('Expected 522 fixtures')
+
+def qualify():
+    import resource
+    import sys
+
+    stress = {
+        'chain200': 'flowchart LR\n' + '\n'.join(f'N{i} --> N{i+1}' for i in range(200)),
+        'fan400': 'flowchart LR\n' + ' & '.join(f'N{i}' for i in range(20)) + ' --> ' + ' & '.join(f'M{i}' for i in range(20)),
+        'duplicates': 'flowchart LR\n' + 'A-->B\n' * 500,
+        'nodes': 'flowchart LR\n' + ''.join(f'N{i}\n' for i in range(800)),
+        'long': 'flowchart LR\nA[' + 'X' * 4079 + ']\n',
+        'pie': 'pie\n' + ''.join(f'"{i}":1\n' for i in range(450)),
+        'sequence': 'sequenceDiagram\n' + 'A->>B:x\n' * 500,
+        'nested': 'flowchart LR\n' + ''.join(f'subgraph G{i}\n' for i in range(200)) + 'A-->B\n' + 'end\n' * 200,
+    }
+    cases = fixtures | stress
+    expected = {'flowchart:69': 'UnsupportedShape', 'gantt:6': 'EmptyDiagram'}
+    if any(len(source.encode()) > 4096 or '\0' in source for source in cases.values()):
+        raise ValueError('Invalid probe source')
+    hashes = {}
+    print('variant run mode name source_bytes status peak graph image png dimensions elapsed_ns gap_ns sha256')
+    for iteration in range(5):
+        order = list(cases)
+        if iteration % 2:
+            order.reverse()
+        for mode in ('Q', 'C'):
+            records = b''.join(mode.encode() + cases[name].encode() + b'\0' for name in order)
+            stream = io.BytesIO(subprocess.check_output(['.zig-cache/bench'], input=records, env=env, timeout=90))
+            for name in order:
+                status, *numbers = stream.readline().decode().split()
+                total, graph, image, size, ns, gap = map(int, numbers)
+                png = stream.read(size)
+                dimensions = check_png(png) if status == 'ok' else '-'
+                digest = hashlib.sha256(png).hexdigest()
+                if status == 'ok' and hashes.setdefault(name, digest) != digest:
+                    raise ValueError(('PNG changed', name))
+                canceled = mode == 'C' and status == 'OutOfMemory' and ns >= 1_000_000
+                if name in fixtures and not canceled and status != expected.get(name, 'ok'):
+                    raise ValueError((name, status))
+                print(variant, iteration, mode, name, len(cases[name].encode()), status, total, graph, image, size, dimensions, ns, gap, digest)
+            if stream.read():
+                raise ValueError('Extra records')
+    print('child ru_maxrss', resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, sys.platform, file=sys.stderr)
+
+
+if args.qualify:
+    qualify()
+    raise SystemExit
+
 
 examples = {'chain': 'flowchart LR\nLoad --> Check --> Save',
             'branch': 'flowchart TD\nStart --> Check\nCheck --> Accept\nCheck --> Reject'}
