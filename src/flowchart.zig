@@ -98,6 +98,7 @@ pub const Edge = struct {
     stroke: Stroke = .normal,
 };
 pub const Graph = struct {
+    use_max_width: bool = true,
     styled: bool = false,
     direction: Direction,
     title: []const u8 = "",

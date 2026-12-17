@@ -26,6 +26,7 @@ fn family(raw: ?[]const u8, fallback: []const u8) []const u8 {
 }
 
 pub const Style = struct {
+    use_max_width: bool = true,
     radius: bool = false,
     title: bool = false,
     heading: bool = false,
@@ -36,7 +37,7 @@ pub fn begin(out: *Writer, kind: []const u8, width: f64, height: f64, style: Sty
     try out.print("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"pele pele-{s}\"", .{kind});
     try coords(out, " viewBox=\"0 0 # #\" width=\"#\" height=\"#\"", .{ width, height, width, height });
     try out.writeAll(" style=\"");
-    if (presentation.responsive orelse true) try out.writeAll("max-width:100%;height:auto;");
+    if (presentation.responsive orelse style.use_max_width) try out.writeAll("max-width:100%;height:auto;");
     try out.writeAll("--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);" ++
         "--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);" ++
         "--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg)");

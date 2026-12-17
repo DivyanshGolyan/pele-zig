@@ -1331,17 +1331,13 @@ fn drawEdge(o: *Writer, m: *Model, e: Edge, size: Point, ox: f64, oy: f64) !void
     try o.writeAll("</g>");
 }
 fn begin(o: *Writer, m: *Model, w: f64, h: f64, style: svg.Style) !void {
-    if (m.responsive and m.title.len == 0 and m.desc.len == 0) return svg.begin(o, "usecase", w, h, style);
+    var presentation = style;
+    presentation.use_max_width = m.responsive;
+    if (m.title.len == 0 and m.desc.len == 0) return svg.begin(o, "usecase", w, h, presentation);
     var buf: [2048]u8 = undefined;
     var head = Writer.fixed(&buf);
-    try svg.begin(&head, "usecase", w, h, style);
-    const prefix = head.buffered()[0 .. head.end - 1];
-    const responsive = "max-width:100%;height:auto;";
-    if (svg.presentation.responsive != null or m.responsive) try o.writeAll(prefix) else {
-        const start = find(prefix, responsive) orelse return bad;
-        try o.writeAll(prefix[0..start]);
-        try o.writeAll(prefix[start + responsive.len ..]);
-    }
+    try svg.begin(&head, "usecase", w, h, presentation);
+    try o.writeAll(head.buffered()[0 .. head.end - 1]);
     if (m.title.len > 0) try o.writeAll(" aria-labelledby=\"pele-title\"");
     if (m.desc.len > 0) try o.writeAll(" aria-describedby=\"pele-desc\"");
     try o.writeAll(">");
