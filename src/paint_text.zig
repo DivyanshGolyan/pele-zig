@@ -153,7 +153,10 @@ fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advanc
     const dx = q.x - p.x;
     const dy = q.y - p.y;
     const det = dx * dx + dy * dy;
-    if (!(det > 0) or !std.math.isFinite(det) or det * style.size * style.size < 1) return error.TextTooSmall;
+    // Ink in the atlas capital X spans 26 rows at 36 px/em or 35 at 48 px/em.
+    // Require two pixels along the transformed glyph axis, even for rotated labels.
+    const cap_height = style.size * @as(f64, if (canvas.monospace) 26.0 / 36.0 else 35.0 / 48.0);
+    if (!std.math.isFinite(det) or !(det * cap_height * cap_height >= 4)) return error.TextTooSmall;
     const center_x = if (ascii == 0) advance / 2 else if (mono) 11 * sx else 26 * sx;
     const center_y = if (mono) 11 * unit else 14 * unit;
     const center = style.map(pen + center_x, style.y - center_y);

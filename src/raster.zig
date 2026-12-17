@@ -186,3 +186,14 @@ test "cancel during paint and release all temporary allocations" {
     try std.testing.expectError(error.Canceled, renderPng(a, a, sample, .{ .cancelled = Stop.poll, .cancel_context = &calls }));
     try std.testing.expectEqual(@as(usize, 3), calls);
 }
+
+test "expanded 200-edge chain falls back when capital letters collapse below two pixels" {
+    const a = std.testing.allocator;
+    var source = std.Io.Writer.Allocating.init(a);
+    defer source.deinit();
+    try source.writer.writeAll("flowchart LR");
+    for (0..200) |i| try source.writer.print("\nN{d} --> N{d}", .{ i, i + 1 });
+    for ([_]bool{ false, true }) |mono| {
+        try std.testing.expectError(error.TextTooSmall, renderPng(a, a, source.written(), .{ .monospace = mono, .max_width = 1600, .max_height = 800 }));
+    }
+}
