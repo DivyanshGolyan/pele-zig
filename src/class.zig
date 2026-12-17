@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const width = @import("metrics.zig").width;
@@ -465,7 +466,11 @@ fn parse(g: *Model, source: S) !void {
         }
         try g.relation(s, parent);
     }
-    if (!seen or depth != 0 or current != root) return invalid;
+    if (current != root) {
+        diag.syntax(null, "Expecting 'STRUCT_STOP', 'MEMBER', got 'EOF_IN_STRUCT'");
+        return invalid;
+    }
+    if (!seen or depth != 0) return invalid;
     var all: List(Edge) = .empty;
     for (notes.items) |note| if (g.lookup(note.target, .box)) |to| {
         try all.append(g.a, .{ .from = .{ .node = note.idx }, .to = .{ .node = to }, .id = try fmt(g.a, "edgeNote{d}", .{note.number}), .note = true });

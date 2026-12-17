@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const coords = svg.coords;
@@ -308,6 +309,10 @@ const Graph = struct {
             const dashed = take(&s, "..") or take(&s, "-.") or take(&s, ".-") or take(&s, "optionally to");
             if (!dashed and !take(&s, "--") and !take(&s, "to")) return bad;
             const end = try cardinality(&s);
+            if (s.len == 0) {
+                diag.syntax(s, "Expecting 'UNICODE_TEXT', 'NUM', 'ENTITY_NAME', 'DECIMAL_NUM', 'ENTITY_ONE', got 'NEWLINE'");
+                return bad;
+            }
             const b = try g.entity(&s, parent);
             if (!take(&s, ":") or g.edges.items.len >= 1024) return bad;
             const label = try unquote(s);

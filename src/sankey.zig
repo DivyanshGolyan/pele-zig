@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const metrics = @import("metrics.zig");
@@ -174,6 +175,10 @@ fn field(a: Alloc, rest: *Str, delimiter: u8) !Str {
     const text = trim(s[@intFromBool(quoted)..i]);
     i += @intFromBool(quoted);
     if (i < s.len and s[i] == '\r' and delimiter == '\n') i += 1;
+    if (i == s.len and delimiter == ',') {
+        diag.syntax(null, "Expecting 'COMMA', 'NEWLINE', 'EOF', got 'EOF'");
+        return error.UnsupportedSyntax;
+    }
     if (if (i == s.len) delimiter != '\n' else s[i] != delimiter) return error.UnsupportedSyntax;
     rest.* = s[@min(i + 1, s.len)..];
     return if (quoted) try std.mem.replaceOwned(u8, a, text, "\"\"", "\"") else text;

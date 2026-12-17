@@ -7,6 +7,7 @@ const mem = std.mem;
 
 kind: enum { unset, image, icon } = .unset,
 name: Text = "",
+icons: ?@import("flow_markup.zig").IconResolver = null,
 form: enum { none, square, rounded, circle } = .none,
 width: ?f64 = null,
 height: ?f64 = null,
@@ -68,7 +69,5 @@ pub fn draw(self: Asset, out: *std.Io.Writer, height_px: f64) !void {
         .square, .rounded => try coords(out, "<rect x=\"#\" y=\"#\" width=\"#\" height=\"#\" rx=\"#\"" ++ attrs, .{ -aw / 2, y, aw, ah, if (self.form == .rounded) @as(f64, 8) else 0 }),
     }
     const glyph = ah * 0.6;
-    try out.writeAll("<svg class=\"pele-icon\" data-icon=\"");
-    try svg.escape(out, self.name);
-    try coords(out, "\" x=\"#\" y=\"#\" width=\"#\" height=\"#\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></svg>", .{ -glyph / 2, y + (ah - glyph) / 2, glyph, glyph });
+    try @import("flow_markup.zig").drawIcon(out, self.icons, self.name, -glyph / 2, y + (ah - glyph) / 2, glyph);
 }

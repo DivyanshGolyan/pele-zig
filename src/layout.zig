@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 pub const measure = @import("flow_text.zig").measure;
 const shapes = @import("flow_shapes.zig");
 pub fn nodeSize(node: f.Node) shapes.Size {
-    const text = @import("flow_text.zig").measureStyled(node.label, node.style().size, node.style().font);
+    const text = if (node.measured) |m| m.* else @import("flow_text.zig").measureStyled(node.label, node.style().size, node.style().font);
     if (node.asset) |asset| return .{ .w = @max(asset.w(), text.w + 8), .h = asset.h() + if (text.h > 0) text.h + 6 else 0, .dy = if (asset.top) -asset.h() / 2 else asset.h() / 2 };
     return shapes.size(node.shape, text.w, text.h);
 }
@@ -199,7 +199,7 @@ pub fn layout(allocator: Allocator, graph: f.Graph) !f.Layout {
     for (graph.edges, paths) |e, *path| {
         path.* = try allocator.alloc(f.Point, if (e.label.len == 0) 2 else 4);
         if (e.label.len == 0) continue;
-        const label = measure(e.label, 14);
+        const label = if (e.measured) |m| m.* else measure(e.label, 14);
         const cross = if (sideways) label.h + 4 else label.w + 12;
         const depth = if (sideways) label.w + 12 else label.h + 4;
         const v = vs[e.from];

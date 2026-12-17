@@ -24,9 +24,9 @@ zig build-exe --dep pele -Mroot=tests/options.zig -Mpele=src/root.zig -femit-bin
 node tests/options.mjs
 ```
 
-This separate suite calls the locked `pele@1.13.0` for each input. The test executable accepts JSON on stdin and exercises `renderWithOptions` directly. Successful cases compare every result field, including SVG bytes and whether the text measurer ran. The callback depends on UTF-8 byte count, size and style. The suite covers presentation options, flowchart `useMaxWidth` front matter, host overrides, and both sides of UTF-16 and edge limits.
+This separate suite calls the locked `pele@1.13.0` for each input. The test executable accepts JSON on stdin and exercises `renderWithOptions` directly. Successful cases compare every result field, including SVG bytes and the ordered calls to the text measurer with text, size and style. The callback depends on UTF-8 byte count, size and style. The suite covers presentation options, flowchart `useMaxWidth` front matter, host overrides, and both sides of UTF-16 and edge limits.
 
-Rejected cases compare Pele's `unsupported-diagram`, `syntax`, `semantic` and `limit` categories. The adapter groups `InvalidDiagram` and `UnsupportedSyntax` under syntax. Allocation failures, writer errors, timeouts and crashes always fail the comparison. Error messages, locations, exact callback call sequences, icons and math resolvers remain outside this suite.
+Rejected cases compare the exact message, diagram types, line, UTF-16 column and source snippet alongside Pele's `unsupported-diagram`, `syntax`, `semantic` and `limit` categories. The adapter groups `InvalidDiagram` and `UnsupportedSyntax` under syntax. Allocation failures, writer errors, timeouts and crashes always fail the comparison. Resolver cases compare icon and math calls in order, repeated and missing values, SVG and HTML, invalid dimensions and per-size caching. The suite exercises selected parser failures. It does not cover every parser branch.
 
 ## Provenance
 

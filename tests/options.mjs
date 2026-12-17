@@ -8,6 +8,7 @@ function add(name, source, options = {}) {
 }
 
 for (const [name, source] of Object.entries({
+  unicodeEnd: '%% comment\ngraph TD\n  A[味🍎] -->  \n',
   empty: '', comment: '%% only a comment', unknown: 'noDiagram\nA',
   info: 'info something', direction: 'flowchart ZZ\nA --> B',
   dangling: 'graph TD\nA -->', label: 'graph LR\nA[open',
@@ -32,7 +33,7 @@ for (const delta of [-1, 0]) {
   add(`agents/${delta}`, 'agentflow-beta TB\nstart --> process --> finish', { maxEdges: 2 + delta });
 }
 for (const [name, source] of Object.entries({
-  flow, info: 'info', unicode, styled: 'graph LR\nA["`**Bold** and *italic*`"] --> B',
+  repeated: 'graph TD\nA[Hello] -->|to| B[Hello]', flow, info: 'info', unicode, styled: 'graph LR\nA["`**Bold** and *italic*`"] --> B',
   pie: 'pie title Fruit\n"Apple": 3\n"Orange": 2',
   sequence: 'sequenceDiagram\nA->>B: Hello',
 })) {
@@ -53,20 +54,47 @@ add('config/title', fixed.replace('config:', 'title: Diagram\nconfig:'));
 add('config/packet', '---\nconfig:\n  packet:\n    showBits: false\n    bitsPerRow: 8\n---\npacket\n0-11: "Field"');
 add('config/comment', '%% host comment\ninfo');
 
-function expectedResult(source, { measure, ...options }) {
-  let measured = false;
+for (const [name, body] of Object.entries({
+  asset: 'A@{ icon: "cloud", form: "circle", label: "Cloud" }',
+  assetMissing: 'A@{ icon: "miss" }',
+  inline: 'A["fa:fa-star Hello"]',
+  repeated: 'A["fa:fa-star"] --> B["fa:fa-star"]',
+  missingIcon: 'A["fa:fa-miss Hi"]',
+  math: 'A["$$x$$"]',
+  html: 'A["pre $$html$$ post"]',
+  mathCache: 'A["$$x$$ + $$x$$"]',
+  missingMath: 'A["$$missing$$"]',
+  invalidMath: 'A["$$invalid$$"]',
+  sizes: 'A["$$x$$"] -->|$$x$$| B',
+})) add(`resolve/${name}`, `flowchart LR\n${body}`, { resolve: true });
+
+function expectedResult(source, { measure, resolve, ...options }) {
+  const calls = [];
+  if (resolve) {
+    options.icons = text => {
+      calls.push({ kind: 'icon', text, size: 0, style: 0 });
+      return text.endsWith('miss') ? null : '<path/>';
+    };
+    options.math = (text, size) => {
+      calls.push({ kind: 'math', text, size, style: 0 });
+      if (text === 'missing') return null;
+      const content = text === 'html' ? { html: '<b>x</b>' } : { svg: '<g/>' };
+      return { ...content, width: text === 'invalid' ? NaN : 32, height: 28 };
+    };
+  }
   if (measure) options.measurer = {
     width(text, size, style) {
-      measured = true;
+      calls.push({ kind: 'width', text, size, style });
       return Buffer.byteLength(text) * size / 2 + style;
     },
   };
   try {
     const result = render(source, options);
-    return { ...result, measured };
+    return { ...result, calls };
   } catch (err) {
     if (!(err instanceof PeleError)) throw err;
-    return { failure: err.code };
+    const { message, code, type, mermaidType, line, column, snippet } = err;
+    return { failure: code, detail: { message, code, type, mermaidType, line, column, snippet } };
   }
 }
 
@@ -86,11 +114,13 @@ for (const { name, source, options } of cases) {
   const actual = JSON.parse(run.stdout);
   if (name.startsWith('reject/') && !expected.failure) throw new Error(`Oracle accepted ${name}`);
   if (expected.failure && actual.failure) {
-    if (errorCodes.get(actual.failure) === expected.failure) continue;
+    if (errorCodes.get(actual.failure) === expected.failure && isDeepStrictEqual(actual.detail, expected.detail)) continue;
+    console.error('expected', expected.detail, 'actual', actual.detail);
   } else if (isDeepStrictEqual(actual, expected)) continue;
   failed++;
   console.error(name, expected.failure ?? 'render', actual.failure ?? 'render');
-  if (actual.svg && expected.svg) {
+  if (!isDeepStrictEqual(expected.calls, actual.calls)) console.error('expected', expected.calls, 'actual', actual.calls);
+  if (actual.svg && expected.svg && actual.svg !== expected.svg) {
     let i = 0;
     while (i < expected.svg.length && actual.svg[i] === expected.svg[i]) i++;
     console.error('expected', expected.svg.slice(i, i + 80), 'actual', actual.svg.slice(i, i + 80));

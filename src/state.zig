@@ -1,3 +1,4 @@
+const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const coords = svg.coords;
@@ -382,7 +383,11 @@ const Graph = struct {
                 if (n.raw.len == 0) n.raw = pair[1] else try n.desc.append(g.a, try Label.make(g.a, pair[1], 14, 0, 200));
             } else _ = try g.ref(p, line, false);
         }
-        if (!header or p != root) return bad;
+        if (p != root) {
+            diag.syntax(null, "Expecting 'STRUCT_STOP', 'NL', 'ID', 'HIDE_EMPTY', 'scale', 'COMPOSIT_STATE', 'STATE_DESCR', 'FORK', 'JOIN', 'CHOICE', 'CONCURRENT', 'note', 'acc_title', 'acc_descr', 'acc_descr_multiline_value', 'CLICK', 'classDef', 'style', 'class', 'direction_tb', 'direction_bt', 'direction_rl', 'direction_lr', 'EDGE_STATE', got '$end'");
+            return bad;
+        }
+        if (!header) return bad;
     }
 
     fn styleNode(g: *Graph, n: *Node) !void {
