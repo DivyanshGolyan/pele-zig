@@ -140,7 +140,7 @@ fn monoPixel(ch: u8, x: usize, y: usize) u8 {
 
 fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advance: f64) !void {
     const opacity = style.opacity * style.fill_opacity;
-    const mono = canvas.monospace and ascii != 0;
+    const mono = canvas.options.monospace and ascii != 0;
     const tile = if (mono or ascii == 0) "" else raster.glyph(ascii);
     const unit = style.size / @as(f64, if (mono) 36 else 48);
     const sx = if (ascii == 0) advance / 8 else if (mono) unit else advance * 4 / float(tile[0]);
@@ -155,7 +155,7 @@ fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advanc
     const det = dx * dx + dy * dy;
     // Ink in the atlas capital X spans 26 rows at 36 px/em or 35 at 48 px/em.
     // Require two pixels along the transformed glyph axis, even for rotated labels.
-    const cap_height = style.size * @as(f64, if (canvas.monospace) 26.0 / 36.0 else 35.0 / 48.0);
+    const cap_height = style.size * @as(f64, if (canvas.options.monospace) 26.0 / 36.0 else 35.0 / 48.0);
     if (!std.math.isFinite(det) or !(det * cap_height * cap_height >= 4)) return error.TextTooSmall;
     const center_x = if (ascii == 0) advance / 2 else if (mono) 11 * sx else 26 * sx;
     const center_y = if (mono) 11 * unit else 14 * unit;
@@ -163,6 +163,7 @@ fn paint(canvas: anytype, style: anytype, pen: f64, ascii: u8, bits: u64, advanc
     const rx = (@abs(dx) * sx * w + @abs(dy) * sy * h) / 2;
     const ry = (@abs(dy) * sx * w + @abs(dx) * sy * h) / 2;
     for (clip(center.y - ry, canvas.height)..clip(@ceil(center.y + ry), canvas.height)) |y| {
+        if (y % 16 == 0) try canvas.options.check();
         for (clip(center.x - rx, canvas.width)..clip(@ceil(center.x + rx), canvas.width)) |x| {
             var coverage: usize = 0;
             for (0..3) |j| for (0..3) |i| {
@@ -228,7 +229,7 @@ test "rotated inline spans keep one centered anchor" {
         }
     };
     const Canvas = struct {
-        monospace: bool = false,
+        options: *const raster.Options = &.{},
         width: usize = 32,
         height: usize = 64,
         pixels: [64][32]u8 = @splat(@splat(0)),

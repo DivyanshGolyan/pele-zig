@@ -22,7 +22,7 @@ pub const Options = struct {
     max_height: u32 = 400,
     theme: Theme = .light,
     now_ms: ?i64 = null,
-    /// Polled between SVG elements and before encoding. Context is borrowed until return.
+    /// Polled between SVG elements, during glyph painting and before encoding. Context is borrowed until return.
     cancelled: ?*const fn (?*anyopaque) bool = null,
     cancel_context: ?*anyopaque = null,
 
@@ -195,5 +195,26 @@ test "expanded 200-edge chain falls back when capital letters collapse below two
     for (0..200) |i| try source.writer.print("\nN{d} --> N{d}", .{ i, i + 1 });
     for ([_]bool{ false, true }) |mono| {
         try std.testing.expectError(error.TextTooSmall, renderPng(a, a, source.written(), .{ .monospace = mono, .max_width = 1600, .max_height = 800 }));
+    }
+}
+
+test "cancel inside one expanded info label" {
+    const Stop = struct {
+        fn poll(ctx: ?*anyopaque) bool {
+            const calls: *usize = @ptrCast(@alignCast(ctx.?));
+            calls.* += 1;
+            return calls.* >= 8;
+        }
+    };
+    const a = std.testing.allocator;
+    for ([_]bool{ false, true }) |mono| {
+        var calls: usize = 0;
+        try std.testing.expectError(error.Canceled, renderPng(a, a, "info", .{
+            .max_width = 1600,
+            .max_height = 800,
+            .monospace = mono,
+            .cancelled = Stop.poll,
+            .cancel_context = &calls,
+        }));
     }
 }
