@@ -54,11 +54,37 @@ add('config/title', fixed.replace('config:', 'title: Diagram\nconfig:'));
 add('config/packet', '---\nconfig:\n  packet:\n    showBits: false\n    bitsPerRow: 8\n---\npacket\n0-11: "Field"');
 add('config/comment', '%% host comment\ninfo');
 
-function expectedResult(source, { measure, ...options }) {
+for (const [name, body] of Object.entries({
+  asset: 'A@{ icon: "cloud", form: "circle", label: "Cloud" }',
+  assetMissing: 'A@{ icon: "miss" }',
+  inline: 'A["fa:fa-star Hello"]',
+  repeated: 'A["fa:fa-star"] --> B["fa:fa-star"]',
+  missingIcon: 'A["fa:fa-miss Hi"]',
+  math: 'A["$$x$$"]',
+  html: 'A["pre $$html$$ post"]',
+  mathCache: 'A["$$x$$ + $$x$$"]',
+  missingMath: 'A["$$missing$$"]',
+  invalidMath: 'A["$$invalid$$"]',
+  sizes: 'A["$$x$$"] -->|$$x$$| B',
+})) add(`resolve/${name}`, `flowchart LR\n${body}`, { resolve: true });
+
+function expectedResult(source, { measure, resolve, ...options }) {
   const calls = [];
+  if (resolve) {
+    options.icons = text => {
+      calls.push({ kind: 'icon', text, size: 0, style: 0 });
+      return text.endsWith('miss') ? null : '<path/>';
+    };
+    options.math = (text, size) => {
+      calls.push({ kind: 'math', text, size, style: 0 });
+      if (text === 'missing') return null;
+      const content = text === 'html' ? { html: '<b>x</b>' } : { svg: '<g/>' };
+      return { ...content, width: text === 'invalid' ? NaN : 32, height: 28 };
+    };
+  }
   if (measure) options.measurer = {
     width(text, size, style) {
-      calls.push({ text, size, style });
+      calls.push({ kind: 'width', text, size, style });
       return Buffer.byteLength(text) * size / 2 + style;
     },
   };

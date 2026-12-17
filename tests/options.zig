@@ -10,18 +10,38 @@ const Input = struct {
     outputLimit: usize = (pele.Options{}).output_limit,
     maxEdges: usize = (pele.Options{}).max_edges,
     measure: bool = false,
+    resolve: bool = false,
 };
 
 const Trace = struct {
-    const Call = struct { text: []const u8, size: f64, style: u8 };
+    const Call = struct { kind: []const u8, text: []const u8, size: f64, style: u8 };
     allocator: std.mem.Allocator,
     calls: std.ArrayList(Call) = .empty,
 };
 
-fn width(ctx: ?*anyopaque, text: []const u8, size: f64, style: u8) f64 {
+fn record(ctx: ?*anyopaque, kind: []const u8, text: []const u8, size: f64, style: u8) void {
     const trace: *Trace = @ptrCast(@alignCast(ctx.?));
     const copy = trace.allocator.dupe(u8, text) catch @panic("test allocation");
-    trace.calls.append(trace.allocator, .{ .text = copy, .size = size, .style = style }) catch @panic("test allocation");
+    trace.calls.append(trace.allocator, .{ .kind = kind, .text = copy, .size = size, .style = style }) catch @panic("test allocation");
+}
+
+fn icon(ctx: ?*anyopaque, name: []const u8) ?[]const u8 {
+    record(ctx, "icon", name, 0, 0);
+    return if (std.mem.endsWith(u8, name, "miss")) null else "<path/>";
+}
+
+fn math(ctx: ?*anyopaque, tex: []const u8, size: f64) ?pele.MathMarkup {
+    record(ctx, "math", tex, size, 0);
+    if (std.mem.eql(u8, tex, "missing")) return null;
+    return .{
+        .width = if (std.mem.eql(u8, tex, "invalid")) std.math.nan(f64) else 32,
+        .height = 28,
+        .content = if (std.mem.eql(u8, tex, "html")) .{ .html = "<b>x</b>" } else .{ .svg = "<g/>" },
+    };
+}
+
+fn width(ctx: ?*anyopaque, text: []const u8, size: f64, style: u8) f64 {
+    record(ctx, "width", text, size, style);
     return @as(f64, @floatFromInt(text.len)) * size / 2 + @as(f64, @floatFromInt(style));
 }
 
@@ -39,6 +59,8 @@ pub fn main(init: std.process.Init) !void {
     var diagnostic = pele.Diagnostic{ .buffer = &storage };
     const meta = pele.renderWithOptions(a, input.source, &svg.writer, .{
         .diagnostic = &diagnostic,
+        .icons = if (input.resolve) .{ .context = &trace, .resolve = icon } else null,
+        .math = if (input.resolve) .{ .context = &trace, .resolve = math } else null,
         .responsive = input.responsive,
         .font_family = input.fontFamily,
         .font_family_mono = input.fontFamilyMono,

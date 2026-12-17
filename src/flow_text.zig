@@ -1,5 +1,6 @@
 const std = @import("std");
 const svg = @import("svg.zig");
+const markup = @import("flow_markup.zig");
 const metrics = @import("metrics.zig");
 const Text = []const u8;
 const Writer = std.Io.Writer;
@@ -115,7 +116,16 @@ const Lines = struct {
     }
 };
 
-pub const Size = struct { w: f64 = 0, h: f64 = 0, lh: f64 = 0, count: usize = 0, shared: u8 = 0, styled: bool = false };
+pub const Size = struct { placed: ?*const markup.Label = null, w: f64 = 0, h: f64 = 0, lh: f64 = 0, count: usize = 0, shared: u8 = 0, styled: bool = false };
+
+pub fn prepareMarkup(host: *markup.Host, raw: Text, size: f64) !?*const Size {
+    const result = try markup.prepare(host, raw, size) orelse return null;
+    const label = try host.allocator.create(markup.Label);
+    label.* = result;
+    const measured = try host.allocator.create(Size);
+    measured.* = .{ .placed = label, .w = label.width, .h = label.height, .count = 1, .lh = label.height };
+    return measured;
+}
 
 pub fn measure(raw: Text, size: f64) Size {
     return measureStyled(raw, size, 0);
@@ -171,6 +181,7 @@ pub fn drawMeasured(out: *Writer, raw: Text, size: f64, x: f64, y: f64, attribut
     if (raw.len == 0) return;
     const m = if (saved) |value| value.* else measure(raw, size);
     var lines = Lines.init(raw, size);
+    if (m.placed) |placed| return placed.draw(out, size, x, y, attributes);
     lines.wrap = saved == null;
     var baseline = y - m.h / 2 + m.lh / 2 + size * 0.35;
     try out.writeAll("<text");
@@ -207,18 +218,10 @@ pub fn withoutIcons(a: std.mem.Allocator, text: Text) !Text {
     var bytes: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < text.len) {
-        if (std.mem.startsWith(u8, text[i..], "fa")) {
-            var j = i + 2;
-            if (j < text.len and std.mem.findScalar(u8, "bklrs", text[j]) != null) j += 1;
-            if (std.mem.startsWith(u8, text[j..], ":fa-")) {
-                const start = j + 4;
-                j = start;
-                while (j < text.len and (std.ascii.isAlphanumeric(text[j]) or text[j] == '-' or text[j] == '_')) j += 1;
-                if (j > start) {
-                    i = j + @as(usize, @intFromBool(j < text.len and text[j] == ' '));
-                    continue;
-                }
-            }
+        if (markup.iconEnd(text[i..])) |end| {
+            i += end;
+            if (i < text.len and text[i] == ' ') i += 1;
+            continue;
         }
         try bytes.append(a, text[i]);
         i += 1;

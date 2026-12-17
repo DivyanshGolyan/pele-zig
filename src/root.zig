@@ -58,7 +58,13 @@ const OutputLimit = @import("output_limit.zig");
 pub const TextMeasurer = metrics.TextMeasurer;
 const diag = @import("diagnostic.zig");
 pub const Diagnostic = diag.Diagnostic;
+const markup = @import("flow_markup.zig");
+pub const IconResolver = markup.IconResolver;
+pub const MathResolver = markup.MathResolver;
+pub const MathMarkup = markup.MathMarkup;
 pub const Options = struct {
+    icons: ?IconResolver = null,
+    math: ?MathResolver = null,
     diagnostic: ?*Diagnostic = null,
     measurer: ?TextMeasurer = null,
     responsive: ?bool = null,
@@ -167,7 +173,8 @@ fn renderInArena(temp: std.mem.Allocator, source: []const u8, out: *std.Io.Write
         return .{ .type = "info", .mermaidType = "info", .width = width, .height = 40 };
     }
     if (!std.mem.eql(u8, kind, "flowchart") and !std.mem.eql(u8, kind, "graph")) return error.UnsupportedDiagram;
-    const graph = try @import("parser.zig").parseWithLimit(temp, body, options.max_edges, options.measurer != null);
+    var host = markup.Host{ .allocator = temp, .icons = options.icons, .math = options.math };
+    const graph = try @import("parser.zig").parseWithLimit(temp, body, options.max_edges, options.measurer != null, if (options.icons != null or options.math != null) &host else null);
     const layout = try layoutFlowchart(temp, graph);
     try writeFlowchart(out, layout);
     return .{ .type = "flowchart", .mermaidType = "flowchart-v2", .links = try @import("flow_links.zig").collect(temp, graph.nodes), .width = layout.width, .height = layout.height };
@@ -317,4 +324,28 @@ test "a diagnostic borrows caller storage, resets between calls and never masks 
     try std.testing.expect(d.insufficient_buffer and d.detail == null);
     try std.testing.expectError(error.WriteFailed, renderWithOptions(a, "info", &tiny, options));
     try std.testing.expect(!d.insufficient_buffer and d.detail == null);
+}
+
+test "math results are cached only within a render and count against the output limit" {
+    const Host = struct {
+        fn resolve(ctx: ?*anyopaque, tex: []const u8, size: f64) ?MathMarkup {
+            const calls: *usize = @ptrCast(@alignCast(ctx.?));
+            calls.* += 1;
+            if (!std.mem.eql(u8, tex, "x") or size != 16) return null;
+            return .{ .width = 32, .height = 28, .content = .{ .svg = "<g/>" } };
+        }
+    };
+    var calls: usize = 0;
+    var options = Options{ .math = .{ .context = &calls, .resolve = Host.resolve } };
+    const source = "graph TD\nA[\"$$x$$ + $$x$$\"]";
+    var bytes: [4096]u8 = undefined;
+    var out = std.Io.Writer.fixed(&bytes);
+    var meta = try renderWithOptions(std.testing.allocator, source, &out, options);
+    defer meta.deinit();
+    try std.testing.expectEqual(@as(usize, 1), calls);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.buffered(), "<g/>"));
+    options.output_limit = out.end - 1;
+    out.end = 0;
+    try std.testing.expectError(error.LimitExceeded, renderWithOptions(std.testing.allocator, source, &out, options));
+    try std.testing.expectEqual(@as(usize, 2), calls);
 }

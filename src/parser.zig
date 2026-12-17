@@ -1,5 +1,6 @@
 const diag = @import("diagnostic.zig");
 const std = @import("std");
+const markup = @import("flow_markup.zig");
 const flow = @import("flowchart.zig");
 const mem = std.mem;
 const Text = []const u8;
@@ -29,11 +30,11 @@ const shapes = [_]ShapeSyntax{
 
 /// The arena owns the graph arrays. IDs and unescaped labels borrow the source.
 pub fn parse(allocator: mem.Allocator, source: Text) !flow.Graph {
-    return parseWithLimit(allocator, source, max_edges, false);
+    return parseWithLimit(allocator, source, max_edges, false, null);
 }
 
-pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize, measure_labels: bool) !flow.Graph {
-    var p: Parser = .{ .allocator = allocator, .rest = source, .host_limit = edge_limit };
+pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize, measure_labels: bool, host: ?*markup.Host) !flow.Graph {
+    var p: Parser = .{ .allocator = allocator, .rest = source, .host_limit = edge_limit, .icons = if (host) |h| h.icons else null };
     p.skipLines();
     var title: Text = "";
     var use_max_width = true;
@@ -82,12 +83,24 @@ pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize,
     for (p.nodes.items) |*node| try p.sheet.resolve(allocator, &node.custom, true);
     for (p.edges.items) |*edge| try p.sheet.resolve(allocator, &edge.custom, false);
     const decode = @import("hierarchy_text.zig").decode;
-    for (p.nodes.items) |*node| node.label = try @import("flow_text.zig").withoutIcons(allocator, try decode(allocator, node.label));
-    for (p.edges.items) |*edge| edge.label = try decode(allocator, edge.label);
-    if (measure_labels) {
-        const text = @import("flow_text.zig");
-        for (p.nodes.items) |*node| node.measured = try text.prepare(allocator, node.label, node.style().size, node.style().font);
-        for (p.edges.items) |*edge| edge.measured = try text.prepare(allocator, edge.label, 14, 0);
+    const text = @import("flow_text.zig");
+    for (p.nodes.items) |*node| {
+        node.label = try decode(allocator, node.label);
+        const style = node.style();
+        if (host) |h| {
+            if (style.ink.len == 0 and !style.internal and style.text.len == 0 and style.font == 0 and style.size == 16 and node.click.href.len == 0 and !node.cluster) node.measured = try text.prepareMarkup(h, node.label, 16);
+        }
+        if (node.measured == null) {
+            node.label = try text.withoutIcons(allocator, node.label);
+            if (measure_labels) node.measured = try text.prepare(allocator, node.label, style.size, style.font);
+        }
+    }
+    for (p.edges.items) |*edge| {
+        edge.label = try decode(allocator, edge.label);
+        if (host) |h| {
+            if (edge.style().text.len == 0) edge.measured = try text.prepareMarkup(h, edge.label, 14);
+        }
+        if (edge.measured == null and measure_labels) edge.measured = try text.prepare(allocator, edge.label, 14, 0);
     }
     return .{ .use_max_width = use_max_width, .styled = p.sheet.active, .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
 }
@@ -95,6 +108,7 @@ pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize,
 const Parser = struct {
     allocator: mem.Allocator,
     rest: Text,
+    icons: ?markup.IconResolver = null,
     host_limit: usize = max_edges,
     sheet: @import("flow_style.zig").Sheet = .{},
     ids: std.StringHashMapUnmanaged(usize) = .empty,
@@ -319,6 +333,7 @@ const Parser = struct {
         if (asset.kind != .unset) {
             const data = try p.allocator.create(@TypeOf(asset));
             data.* = asset;
+            data.icons = p.icons;
             node.asset = data;
             if (!labelled) node.label = "";
         }
