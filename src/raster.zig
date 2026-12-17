@@ -15,7 +15,21 @@ pub const Colors = struct {
     series: ?[8]RGB = null,
 };
 
-pub const Options = struct { colors: ?Colors = null, monospace: bool = false, max_width: u32 = 800, max_height: u32 = 400, theme: Theme = .light, now_ms: ?i64 = null };
+pub const Options = struct {
+    colors: ?Colors = null,
+    monospace: bool = false,
+    max_width: u32 = 800,
+    max_height: u32 = 400,
+    theme: Theme = .light,
+    now_ms: ?i64 = null,
+    /// Polled between SVG elements and before encoding. Context is borrowed until return.
+    cancelled: ?*const fn (?*anyopaque) bool = null,
+    cancel_context: ?*anyopaque = null,
+
+    pub fn check(self: *const Options) error{Canceled}!void {
+        if (self.cancelled) |poll| if (poll(self.cancel_context)) return error.Canceled;
+    }
+};
 pub const Error = error{ OutOfMemory, InvalidLayout, InvalidDimensions, UnsupportedShape, UnsupportedText, TextTooSmall };
 
 pub fn glyph(ch: u8) []const u8 {
@@ -157,4 +171,18 @@ test "monospace PNG centers both lines of a plain flowchart label" {
         extents[line] = right - left;
     }
     try std.testing.expect(extents[0] > extents[1]);
+}
+
+test "cancel during paint and release all temporary allocations" {
+    const Stop = struct {
+        fn poll(ctx: ?*anyopaque) bool {
+            const calls: *usize = @ptrCast(@alignCast(ctx.?));
+            calls.* += 1;
+            return calls.* == 3;
+        }
+    };
+    var calls: usize = 0;
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.Canceled, renderPng(a, a, sample, .{ .cancelled = Stop.poll, .cancel_context = &calls }));
+    try std.testing.expectEqual(@as(usize, 3), calls);
 }

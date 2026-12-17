@@ -467,12 +467,13 @@ pub fn render(allocator: std.mem.Allocator, svg_bytes: Bytes, options: raster.Op
         palette.series = c.series;
     }
     const canvas = Canvas{ .monospace = options.monospace, .width = width, .height = height, .data = data, .palette = &palette };
-    try paint(allocator, canvas, scale, rest);
+    try paint(allocator, canvas, scale, &options, rest);
+    try options.check();
     if (std.mem.allEqual(u8, data, 0)) return error.EmptyDiagram;
     return raster.indexedPng(allocator, width, height, data, std.mem.sliceAsBytes(palette.colors[0..palette.used]));
 }
 
-fn paint(allocator: std.mem.Allocator, canvas: Canvas, scale: f64, body: Bytes) !void {
+fn paint(allocator: std.mem.Allocator, canvas: Canvas, scale: f64, options: *const raster.Options, body: Bytes) !void {
     var rest = body;
     const buf = try allocator.alloc(Point, max_points);
     defer allocator.free(buf);
@@ -482,6 +483,7 @@ fn paint(allocator: std.mem.Allocator, canvas: Canvas, scale: f64, body: Bytes) 
     stack[0] = .{ .tag = "svg", .style = .{ .scale = scale, .palette = canvas.palette } };
     var depth: usize = 1;
     while (depth > 0) {
+        try options.check();
         if (rest.len == 0 or rest[0] != '<') return unsupported;
         rest = rest[1..];
         var raw = try consume(&rest, ">");
@@ -563,7 +565,7 @@ test "paint clips translated paths, preserves winding holes and handles nested t
     var palette = Palette.init(.dark);
     var data: [11 * 10]u8 = @splat(0);
     const canvas = Canvas{ .width = 10, .height = 10, .data = &data, .palette = &palette };
-    try paint(std.testing.allocator, canvas, 1,
+    try paint(std.testing.allocator, canvas, 1, &.{},
         \\<g transform="translate(2,0)"><path d="M-4 1 H10 V9 H-4 Z M1 3 V7 H5 V3 Z" fill="var(--_c)"><title>label</title></path></g></svg>
     );
     try std.testing.expectEqual(@as(u8, 7), data[11 + 1]);

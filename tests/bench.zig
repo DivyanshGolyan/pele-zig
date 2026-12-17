@@ -25,6 +25,11 @@ const Probe = struct {
     gap: i96 = 0,
     deadline: ?i96,
 
+    fn cancelled(ctx: ?*anyopaque) bool {
+        const self: *Probe = @ptrCast(@alignCast(ctx.?));
+        return self.poll() >= (self.deadline orelse std.math.maxInt(i96));
+    }
+
     fn poll(self: *Probe) i96 {
         const now = std.Io.Timestamp.now(self.io, .awake);
         self.gap = @max(self.gap, self.last.durationTo(now).toNanoseconds());
@@ -160,7 +165,10 @@ pub fn main(init: std.process.Init) !void {
             const start = std.Io.Timestamp.now(init.io, .awake);
             var probe: Probe = .{ .io = init.io, .start = start, .last = start, .deadline = if (record[0] == 'C') 1_000_000 else null };
             m.probe = &probe;
-            const result = pele.renderPng(graph.allocator(), image.allocator(), source, options);
+            var bounded = options;
+            bounded.cancelled = Probe.cancelled;
+            bounded.cancel_context = &probe;
+            const result = pele.renderPng(graph.allocator(), image.allocator(), source, bounded);
             const elapsed = probe.poll();
             const status = if (result) |_| "ok" else |err| @errorName(err);
             const png = result catch &.{};

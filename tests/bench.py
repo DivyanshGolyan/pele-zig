@@ -117,7 +117,7 @@ def qualify():
                 digest = hashlib.sha256(png).hexdigest()
                 if status == 'ok' and hashes.setdefault(name, digest) != digest:
                     raise ValueError(('PNG changed', name))
-                canceled = mode == 'C' and status == 'OutOfMemory' and ns >= 1_000_000
+                canceled = mode == 'C' and status in ('OutOfMemory', 'Canceled') and ns >= 1_000_000
                 if name in fixtures and not canceled and status != expected.get(name, 'ok'):
                     raise ValueError((name, status))
                 print(variant, iteration, mode, name, len(cases[name].encode()), status, total, graph, image, size, dimensions, ns, gap, digest)
