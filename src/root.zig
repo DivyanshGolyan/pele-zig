@@ -209,7 +209,7 @@ fn monoWidth(_: ?*anyopaque, text: []const u8, size: f64, style: u8) f64 {
 /// The PNG belongs to the output allocator. Source and scratch can be
 /// released immediately after return.
 pub fn renderPng(scratch: std.mem.Allocator, output: std.mem.Allocator, source: []const u8, options: raster.Options) ![]u8 {
-    if (options.max_width == 0 or options.max_height == 0 or options.max_width > 1600 or options.max_height > 800) return error.InvalidDimensions;
+    try options.validate();
     var drawing = std.Io.Writer.Allocating.init(output);
     defer drawing.deinit();
     const measurer: ?TextMeasurer = if (options.monospace) .{ .width = monoWidth, .flowchart_wrap = 240 } else null;
