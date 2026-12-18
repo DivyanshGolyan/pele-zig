@@ -448,14 +448,33 @@ fn viewBox(attrs: Bytes) ![2]f64 {
     if ((try numbers(try attr(attrs, "viewBox"), &v)).len != 4 or v[0] != 0 or v[1] != 0 or v[2] < 1 or v[3] < 1) return error.InvalidDimensions;
     return .{ v[2], v[3] };
 }
+
+fn fitScale(size: [2]f64, options: *const raster.Options) f64 {
+    const width = float(options.max_width) / size[0];
+    const height = float(options.max_height) / size[1];
+    var high = @min(width, height, options.max_scale orelse std.math.inf(f64));
+    const budget = raster.Options.max_pixels;
+    if (@ceil(size[0] * high) * @ceil(size[1] * high) <= budget) return high;
+
+    // Rounding both axes up can exceed the budget even at the exact area ratio.
+    var low: f64 = 0;
+    for (0..32) |_| {
+        const mid = (low + high) / 2;
+        if (@ceil(size[0] * mid) * @ceil(size[1] * mid) <= budget) {
+            low = mid;
+        } else high = mid;
+    }
+    return low;
+}
+
 /// Takes Pele-generated SVG only. The caller owns the returned PNG.
 pub fn render(allocator: std.mem.Allocator, svg_bytes: Bytes, options: raster.Options) ![]u8 {
-    if (options.max_width == 0 or options.max_height == 0 or options.max_width > 1600 or options.max_height > 800) return error.InvalidDimensions;
+    try options.validate();
     var rest = svg_bytes;
     const root = try consume(&rest, ">");
     if (!starts(root, "<svg ") or !starts(try attr(root[5..], "class"), "pele pele-")) return unsupported;
     const size = try viewBox(root[5..]);
-    const scale = @min(float(options.max_width) / size[0], float(options.max_height) / size[1]);
+    const scale = fitScale(size, &options);
     const width = clip(@ceil(size[0] * scale), options.max_width);
     const height = clip(@ceil(size[1] * scale), options.max_height);
     const data = try allocator.alloc(u8, (width + 1) * height);
@@ -470,7 +489,7 @@ pub fn render(allocator: std.mem.Allocator, svg_bytes: Bytes, options: raster.Op
     try paint(allocator, canvas, scale, rest);
     try options.check();
     if (std.mem.allEqual(u8, data, 0)) return error.EmptyDiagram;
-    return raster.indexedPng(allocator, width, height, data, std.mem.sliceAsBytes(palette.colors[0..palette.used]));
+    return raster.encodePng(&options, allocator, width, height, data, std.mem.sliceAsBytes(palette.colors[0..palette.used]));
 }
 
 fn paint(allocator: std.mem.Allocator, canvas: Canvas, scale: f64, body: Bytes) !void {
