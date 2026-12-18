@@ -456,7 +456,6 @@ fn fitScale(size: [2]f64, options: *const raster.Options) f64 {
     const budget = raster.Options.max_pixels;
     if (@ceil(size[0] * high) * @ceil(size[1] * high) <= budget) return high;
 
-    // Rounding both axes up can exceed the budget even at the exact area ratio.
     var low: f64 = 0;
     for (0..32) |_| {
         const mid = (low + high) / 2;

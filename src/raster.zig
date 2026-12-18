@@ -296,3 +296,21 @@ test "cancel mid-compression and release temporary buffers" {
     const data: [513 * 512]u8 = @splat(0);
     try std.testing.expectError(error.Canceled, encodePng(&options, std.testing.allocator, 512, 512, &data, &.{ 0, 0, 0 }));
 }
+
+test "indexed PNG callers without cancellation retain their error set" {
+    const a = std.testing.allocator;
+    const result: Error![]u8 = indexedPng(a, 1, 1, &.{ 0, 0 }, &.{ 0, 0, 0 });
+    const bytes = try result;
+    defer a.free(bytes);
+    try std.testing.expectEqual(1, std.mem.readInt(u32, bytes[16..20], .big));
+}
+
+test "renderPng accepts wide requests without stretching small labels" {
+    const a = std.testing.allocator;
+    const large = try renderPng(a, a, sample, .{ .max_width = 2560, .max_height = 2560 });
+    defer a.free(large);
+    const natural = try renderPng(a, a, sample, .{ .max_width = 2560, .max_height = 2560, .max_scale = 1 });
+    defer a.free(natural);
+    try std.testing.expect(std.mem.readInt(u32, large[16..20], .big) > 1600);
+    try std.testing.expect(std.mem.readInt(u32, natural[16..20], .big) < 800);
+}
