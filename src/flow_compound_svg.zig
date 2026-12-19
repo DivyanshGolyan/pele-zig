@@ -21,7 +21,9 @@ fn paint(out: *Writer, l: f.Layout, i: usize, overlay: bool, opened: *bool) anye
     if (!n.cluster or n.collapsed or b.width == 0) return;
     const left = b.x - b.width / 2;
     const top = b.y - b.height / 2;
-    const half = text.measure(n.label, 16).w / 2;
+    const label = text.measure(n.label, 16);
+    const half = label.w / 2;
+    const baseline = top + 8 + label.h / 2 + 5.6;
     var x = left + 14 + half;
     var best: f64 = -1;
     for ([_]f64{ x, b.x, left + b.width - 14 - half }) |candidate| {
@@ -40,8 +42,8 @@ fn paint(out: *Writer, l: f.Layout, i: usize, overlay: bool, opened: *bool) anye
         try svg.escape(out, n.id);
         try out.writeAll("\">");
         if (!overlay) try coords(out, "<rect x=\"#\" y=\"#\" width=\"#\" height=\"#\" fill=\"var(--_a)\" fill-opacity=\"0.5\" stroke=\"var(--_b)\" style=\"rx:var(--_r)\"/>", .{ left, top, b.width, b.height });
-        if (overlay) try title(out, n.label, x, top + 25.6, true);
-        if (overlay == struck and half > 0) try title(out, n.label, x, top + 25.6, false);
+        if (overlay) try title(out, n.label, x, baseline, true);
+        if (overlay == struck and half > 0) try title(out, n.label, x, baseline, false);
         try out.writeAll("</g>");
     }
     var j = l.graph.nodes.len;
@@ -68,8 +70,7 @@ pub fn collapsed(out: *Writer, l: f.Layout) !void {
         const rect = "<rect x=\"#\" y=\"#\" width=\"#\" height=\"#\" fill=\"var(--_s)\" stroke=\"var(--_b)\" style=\"rx:var(--_r)\"/>";
         try coords(out, rect, .{ 6 - b.width / 2, 8 - b.height / 2, b.width - 12, b.height - 8 });
         try coords(out, rect, .{ -b.width / 2, -b.height / 2, b.width, b.height - 4 });
-        try out.writeAll("<text class=\"pele-label\" x=\"0\" y=\"3.6\" text-anchor=\"middle\">");
-        try svg.escape(out, n.label);
-        try out.writeAll("</text></g>");
+        try text.draw(out, n.label, 16, 0, -2, " class=\"pele-label\"");
+        try out.writeAll("</g>");
     }
 }

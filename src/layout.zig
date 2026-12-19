@@ -199,7 +199,7 @@ pub fn layout(allocator: Allocator, graph: f.Graph) !f.Layout {
     for (graph.edges, paths) |e, *path| {
         path.* = try allocator.alloc(f.Point, if (e.label.len == 0) 2 else 4);
         if (e.label.len == 0) continue;
-        const label = if (e.measured) |m| m.* else measure(e.label, 14);
+        const label = e.labelSize();
         const cross = if (sideways) label.h + 4 else label.w + 12;
         const depth = if (sideways) label.w + 12 else label.h + 4;
         const v = vs[e.from];

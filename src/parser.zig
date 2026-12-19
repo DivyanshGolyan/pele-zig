@@ -100,7 +100,7 @@ pub fn parseWithLimit(allocator: mem.Allocator, source: Text, edge_limit: usize,
         if (host) |h| {
             if (edge.style().text.len == 0) edge.measured = try text.prepareMarkup(h, edge.label, 14);
         }
-        if (edge.measured == null and measure_labels) edge.measured = try text.prepare(allocator, edge.label, 14, 0);
+        if (edge.measured == null and measure_labels) edge.measured = try text.prepare(allocator, edge.label, edge.style().size, edge.style().font);
     }
     return .{ .use_max_width = use_max_width, .styled = p.sheet.active, .title = try decode(allocator, title), .nodes = p.nodes.items, .edges = p.edges.items, .direction = direction };
 }

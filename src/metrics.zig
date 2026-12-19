@@ -33,6 +33,7 @@ const bold = [95]u16{
 pub const TextMeasurer = struct {
     context: ?*anyopaque = null,
     flowchart_wrap: u16 = 200,
+    label_wrap: ?u16 = null,
     width: *const fn (?*anyopaque, []const u8, f64, u8) f64,
 };
 
@@ -51,6 +52,11 @@ pub fn useMeasurer(measurer: ?TextMeasurer) Scope {
     const previous = active;
     active = measurer;
     return .{ .previous = previous };
+}
+
+pub fn labelWrap() ?f64 {
+    const measurer = active orelse return null;
+    return @floatFromInt(measurer.label_wrap orelse return null);
 }
 
 pub fn flowchartWrap() f64 {
