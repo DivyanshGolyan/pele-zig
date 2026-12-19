@@ -2,7 +2,8 @@ const diag = @import("diagnostic.zig");
 const std = @import("std");
 const svg = @import("svg.zig");
 const coords = svg.coords;
-const measure = @import("metrics.zig").width;
+const metrics = @import("metrics.zig");
+const measure = metrics.width;
 const Text = []const u8;
 const Alloc = std.mem.Allocator;
 const Writer = std.Io.Writer;
@@ -271,7 +272,7 @@ const Options = struct {
     min_w: f64 = 64,
     min_h: f64 = 44,
     wrap_w: f64 = 160,
-    wrap: bool = false,
+    wrap: ?bool = null,
     hide_unused: bool = false,
     gap: f64 = 14,
     note: f64 = 10,
@@ -481,7 +482,8 @@ const Diagram = struct {
     boxes: std.ArrayList(Box) = .empty,
     bounds: Bounds = .{},
     style: svg.Style = .{},
-    fn text(d: *Diagram, s: Text, size: f64) !Label {
+    fn text(d: *Diagram, s: Text, role: enum { actor, box, note, message }) !Label {
+        const size: f64 = if (role == .actor) 16 else 14;
         var t = trim(s);
         var wrap = d.options.wrap;
         if (starts(t, ":wrap:") or starts(t, ":nowrap:")) t = t[1..];
@@ -492,8 +494,10 @@ const Diagram = struct {
             wrap = false;
             t = trim(t[7..]);
         }
-        var label = try d.textAt(t, size, if (wrap) d.options.wrap_w else inf);
-        if (wrap and label.lines.len > 1) label.wrapped = t;
+        if (wrap == null and role == .message) return d.textAt(t, size, metrics.labelWrap() orelse inf);
+        if (!(wrap orelse false)) return d.textAt(t, size, inf);
+        var label = try d.textAt(t, size, d.options.wrap_w);
+        if (label.lines.len > 1) label.wrapped = t;
         return label;
     }
 
@@ -508,7 +512,7 @@ const Diagram = struct {
         if (d.ids.get(id)) |n| return n;
         const n = d.actors.items.len;
         if (n >= 512) return unsupported;
-        try d.actors.append(d.alloc, .{ .id = id, .label = try d.text(id, 16) });
+        try d.actors.append(d.alloc, .{ .id = id, .label = try d.text(id, .actor) });
         try d.ids.put(d.alloc, id, n);
         return n;
     }
@@ -527,13 +531,13 @@ const Diagram = struct {
                 const j = std.mem.findScalar(u8, field, ':') orelse return unsupported;
                 const key = unquote(field[0..j]);
                 const v = unquote(field[j + 1 ..]);
-                if (eq(key, "type")) c.kind = std.meta.stringToEnum(Kind, v) orelse return unsupported else if (eq(key, "alias")) c.label = try d.text(v, 16) else return unsupported;
+                if (eq(key, "type")) c.kind = std.meta.stringToEnum(Kind, v) orelse return unsupported else if (eq(key, "alias")) c.label = try d.text(v, .actor) else return unsupported;
             }
             r = trim(r[end + 1 ..]);
         }
         if (r.len > 0) {
             if (!eq(word(r), "as")) return unsupported;
-            c.label = try d.text(r[2..], 16);
+            c.label = try d.text(r[2..], .actor);
         }
         if (box != none) {
             const b = &d.boxes.items[box];
@@ -630,7 +634,7 @@ const Diagram = struct {
                     if (color.len > 128) return unsupported;
                     const name = trim(rest[color.len..]);
                     const n = d.actors.items.len;
-                    try d.boxes.append(d.alloc, .{ .first = n, .last = n, .name = name, .label = try d.text(name, 14), .fill = if (eq(color, "transparent")) "" else color });
+                    try d.boxes.append(d.alloc, .{ .first = n, .last = n, .name = name, .label = try d.text(name, .box), .fill = if (eq(color, "transparent")) "" else color });
                     continue;
                 }
                 if (box != none) {
@@ -737,7 +741,7 @@ const Diagram = struct {
                         }
                         current = @floor((current + step) * 100 + 0.5) / 100;
                     }
-                    e.label = try d.text(s[j + 1 ..], 14);
+                    e.label = try d.text(s[j + 1 ..], if (e.tag == .msg) .message else .note);
                 }
                 try d.events.append(d.alloc, e);
                 if (action != 0) try d.events.append(d.alloc, .{ .tag = if (action == '+') .start else .stop, .a = if (action == '+') e.b else e.a });
@@ -1672,4 +1676,32 @@ test "sequence frontmatter hides unused participants while keeping box and messa
     try std.testing.expect(std.mem.find(u8, bytes, "pele-actor-footer") == null);
     try std.testing.expect(std.mem.find(u8, bytes, ">GET</text>") != null);
     try std.testing.expect(std.mem.find(u8, bytes, "data-id=\"i0\"") != null);
+}
+
+test "sequence adaptive message wrapping respects explicit overrides" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out = Buffer.init(a);
+    const source = "sequenceDiagram\nA->>B: ";
+    const label = "one two three four five";
+    const original = try render(a, source ++ label, &out.writer);
+    const scope = metrics.useMeasurer(.{ .label_wrap = 65, .width = struct {
+        fn width(_: ?*anyopaque, _: Text, _: f64, _: u8) f64 {
+            return -1;
+        }
+    }.width });
+    defer scope.restore();
+    const wrapped = try render(a, source ++ label, &out.writer);
+    try std.testing.expect(wrapped.width < original.width);
+    try std.testing.expect(wrapped.height > original.height);
+    for ([_]Text{
+        source ++ "nowrap:" ++ label,
+        source ++ "wrap:" ++ label,
+        "---\nconfig:\n  sequence:\n    wrap: false\n---\n" ++ source ++ label,
+    }) |input| {
+        const result = try render(a, input, &out.writer);
+        try std.testing.expectEqual(original.width, result.width);
+        try std.testing.expectEqual(original.height, result.height);
+    }
 }
