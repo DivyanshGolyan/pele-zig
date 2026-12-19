@@ -84,7 +84,10 @@ pub const Marker = enum { none, point, circle, cross };
 pub const Stroke = enum { normal, dotted, thick, invisible };
 pub const Edge = struct {
     pub fn style(self: *const @This()) *const Style {
-        return self.custom orelse &.{};
+        return self.custom orelse &.{ .size = 14 };
+    }
+    pub fn labelSize(self: *const @This()) @import("flow_text.zig").Size {
+        return if (self.measured) |m| m.* else @import("flow_text.zig").measureStyled(self.label, self.style().size, self.style().font);
     }
     custom: ?*Style = null,
     measured: ?*const @import("flow_text.zig").Size = null,

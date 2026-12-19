@@ -141,8 +141,9 @@ const World = struct {
             const node = g.nodes[id];
             var size = flat.nodeSize(node);
             if (node.collapsed) {
-                size.w = text.measure(node.label, 16).w + 44;
-                size.h = 56;
+                const title = text.measure(node.label, 16);
+                size.w = title.w + 44;
+                size.h = @max(56, title.h + 32);
             } else if (node.cluster) {
                 var dir = node.direction orelse l.dir;
                 for (l.arcs.items) |arc| {
@@ -229,7 +230,7 @@ const World = struct {
             arc.chain[0] = arc.from;
             arc.chain[span] = arc.to;
             const edge = w.g.edges[arc.edge];
-            const label = if (edge.measured) |m| m.* else flat.measure(edge.label, 14);
+            const label = edge.labelSize();
             const labeled = arc.inner and edge.label.len > 0;
             const across = if (sideways(l.dir)) label.h + 4 else label.w + 12;
             const along = if (sideways(l.dir)) label.w + 12 else label.h + 4;
@@ -302,8 +303,9 @@ const World = struct {
         var bounds = content;
         if (l.parent) |id| {
             const label = w.g.nodes[id].label;
-            bounds.w = @max(content.w + 40, text.measure(label, 16).w + 28);
-            l.pad = .{ .x = (bounds.w - content.w) / 2, .y = if (label.len > 0) 40 else 20 };
+            const title = text.measure(label, 16);
+            bounds.w = @max(content.w + 40, title.w + 28);
+            l.pad = .{ .x = (bounds.w - content.w) / 2, .y = @max(20, title.h + 16) };
             bounds.h += l.pad.y + 20;
         } else l.pad = .{ .x = 8, .y = 8 };
         for (vs) |v| if (v.id) |id| {

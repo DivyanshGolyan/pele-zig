@@ -74,6 +74,54 @@ const Lines = struct {
         return .{ .rest = if (rich) raw[1 .. raw.len - 1] else raw, .rich = rich, .size = size };
     }
 
+    // Minimize line count, then identifier splits, then squared unused width.
+    // Bound lookahead even for generated paths with thousands of separators.
+    fn balanced(self: *Lines, text: Text, limit: f64) Spans {
+        const Break = struct {
+            end: usize,
+            next: usize,
+            lines: usize = 0,
+            splits: usize = 0,
+            cost: f64 = 0,
+            first: usize = 0,
+        };
+        var breaks: [33]Break = undefined;
+        breaks[0] = .{ .end = 0, .next = 0 };
+        var n: usize = 0;
+        var at: usize = 0;
+        while (at < text.len and n + 1 < breaks.len) {
+            while (at < text.len and !std.ascii.isWhitespace(text[at])) {
+                at += 1;
+                if (std.mem.findScalar(u8, "_./-", text[at - 1]) != null) break;
+            }
+            const end = at;
+            while (at < text.len and std.ascii.isWhitespace(text[at])) at += 1;
+            n += 1;
+            const split = at == end and at < text.len;
+            var best = Break{ .end = end, .next = at, .lines = std.math.maxInt(usize) };
+            var i = n;
+            while (i > 0) {
+                i -= 1;
+                const prev = breaks[i];
+                const width = metrics.width(text[prev.next..end], self.size, self.font);
+                if (width > limit and i + 1 < n) break;
+                const count = prev.lines + 1;
+                const splits = prev.splits + @as(usize, @intFromBool(split));
+                const cost = prev.cost + (limit - width) * (limit - width);
+                if (count > best.lines or (count == best.lines and
+                    (splits > best.splits or (splits == best.splits and cost >= best.cost)))) continue;
+                best.lines = count;
+                best.splits = splits;
+                best.cost = cost;
+                best.first = if (i == 0) n else prev.first;
+            }
+            breaks[n] = best;
+        }
+        const first = breaks[breaks[n].first];
+        if (first.next < text.len) self.pending = .{ .rest = text[first.next..], .rich = false };
+        return .{ .rest = text[0..first.end], .rich = false };
+    }
+
     fn next(self: *Lines) ?Spans {
         var line = self.pending orelse blk: {
             const rest = self.rest orelse return null;
@@ -82,7 +130,16 @@ const Lines = struct {
             break :blk Spans{ .rest = std.mem.trim(u8, rest[0..end], " \t\r"), .rich = self.rich };
         };
         if (!self.wrap) return line;
+        const continued = self.pending != null;
         self.pending = null;
+        const adaptive = metrics.labelWrap();
+        if (!self.rich) {
+            if (adaptive) |limit| {
+                if (!continued and metrics.width(line.rest, self.size, self.font) <= limit) return line;
+                return self.balanced(line.rest, limit);
+            }
+        }
+        const limit = adaptive orelse metrics.flowchartWrap();
         var spans = line;
         var width: f64 = 0;
         var last: usize = 0;
@@ -95,7 +152,7 @@ const Lines = struct {
                 while (at < span.text.len and std.ascii.isWhitespace(span.text[at])) at += 1;
                 var end = at;
                 while (end < span.text.len and !std.ascii.isWhitespace(span.text[end])) end += 1;
-                if (end > at and width > 0 and width + metrics.width(span.text[start..end], self.size, style) > metrics.flowchartWrap()) {
+                if (end > at and width > 0 and width + metrics.width(span.text[start..end], self.size, style) > limit) {
                     self.pending = .{
                         .rest = line.rest[offset + at ..],
                         .rich = self.rich,
@@ -139,7 +196,7 @@ pub fn measureStyled(raw: Text, size: f64, font: u8) Size {
 pub fn prepare(a: std.mem.Allocator, raw: Text, size: f64, font: u8) !?*const Size {
     if (raw.len == 0) return null;
     const result = measureLines(raw, size, font, false);
-    if (result.w > metrics.flowchartWrap()) return null;
+    if (result.w > (metrics.labelWrap() orelse metrics.flowchartWrap())) return null;
     const saved = try a.create(Size);
     saved.* = result;
     return saved;
@@ -179,20 +236,25 @@ pub fn draw(out: *Writer, raw: Text, size: f64, x: f64, y: f64, attributes: Text
 
 pub fn drawMeasured(out: *Writer, raw: Text, size: f64, x: f64, y: f64, attributes: Text, saved: ?*const Size) !void {
     if (raw.len == 0) return;
-    const m = if (saved) |value| value.* else measure(raw, size);
-    var lines = Lines.init(raw, size);
-    if (m.placed) |placed| return placed.draw(out, size, x, y, attributes);
-    lines.wrap = saved == null;
-    var baseline = y - m.h / 2 + m.lh / 2 + size * 0.35;
+    if (saved) |value| if (value.placed) |placed| return placed.draw(out, size, x, y, attributes);
     try out.writeAll("<text");
     try out.writeAll(attributes);
-    const plain = m.count == 1 and !m.styled and std.mem.trim(u8, raw, " \t").len != 0;
+    try finishLabel(out, raw, size, x, y, 0, saved);
+}
+
+pub fn finishLabel(out: *Writer, raw: Text, size: f64, x: f64, y: f64, font: u8, saved: ?*const Size) !void {
+    const m = if (saved) |value| value.* else measureStyled(raw, size, font);
+    var lines = Lines.init(raw, size);
+    lines.font = font;
+    lines.wrap = saved == null;
+    var baseline = y - m.h / 2 + m.lh / 2 + size * 0.35;
+    const plain = m.count == 1 and font == 0 and !m.styled and std.mem.trim(u8, raw, " \t").len != 0;
     if (plain) {
         try svg.coords(out, " x=\"#\" y=\"#\" text-anchor=\"middle\">", .{ x, baseline });
         var spans = lines.next().?;
         while (spans.next()) |span| try svg.escape(out, span.text);
     } else {
-        try attrs(out, m.shared);
+        try attrs(out, m.shared | font);
         try out.writeAll(" text-anchor=\"middle\" xml:space=\"preserve\">");
         while (lines.next()) |line| {
             var spans = line;
@@ -202,7 +264,7 @@ pub fn drawMeasured(out: *Writer, raw: Text, size: f64, x: f64, y: f64, attribut
                 try out.writeAll("<tspan");
                 if (first) try svg.coords(out, " x=\"#\" y=\"#\"", .{ x, baseline });
                 first = false;
-                try attrs(out, span.style & ~m.shared);
+                try attrs(out, span.style & ~(m.shared | font));
                 try out.writeByte('>');
                 try svg.escape(out, span.text);
                 try out.writeAll("</tspan>");
@@ -228,4 +290,43 @@ pub fn withoutIcons(a: std.mem.Allocator, text: Text) !Text {
     }
     const result = std.mem.trim(u8, bytes.items, " \t");
     return if (result.len == 0) " " else result;
+}
+
+test "adaptive plain labels balance words and preserve identifier separators and hard breaks" {
+    const scope = metrics.useMeasurer(.{ .label_wrap = 23, .width = struct {
+        fn width(_: ?*anyopaque, text: Text, _: f64, font: u8) f64 {
+            const len: f64 = @floatFromInt(text.len);
+            return switch (font) {
+                1 => len * 2,
+                2 => len / 2,
+                else => len,
+            };
+        }
+    }.width });
+    defer scope.restore();
+    const raw = "Security agent verifies health\n\nalpha_beta.gamma/delta-epsilon";
+    try std.testing.expect(try prepare(std.testing.allocator, raw, 16, 0) == null);
+    var lines = Lines.init(raw, 16);
+    for ([_]Text{ "Security agent", "verifies health", "", "alpha_beta.gamma/", "delta-epsilon" }) |expected| {
+        try std.testing.expectEqualStrings(expected, lines.next().?.rest);
+    }
+    try std.testing.expect(lines.next() == null);
+    const styled = measureStyled("alpha_beta.gamma/delta-epsilon", 16, 1);
+    try std.testing.expect(styled.w <= 23);
+    try std.testing.expectEqual(4, styled.count);
+    try std.testing.expectEqual(1, measureStyled("----------------------------------------", 16, 2).count);
+    var spaced = Lines.init("\nSecurity  agent verifies  health\n", 16);
+    for ([_]Text{ "", "Security  agent", "verifies  health", "" }) |expected| {
+        try std.testing.expectEqualStrings(expected, spaced.next().?.rest);
+    }
+    try std.testing.expect(spaced.next() == null);
+    try std.testing.expectEqual(1, measureStyled("short_name", 16, 1).count);
+    const rich = measure("`**short_name**`", 16);
+    try std.testing.expectEqual(1, rich.count);
+    try std.testing.expectEqual(1, rich.shared);
+    var buffer: [1024]u8 = undefined;
+    var out = Writer.fixed(&buffer);
+    try draw(&out, raw, 16, 0, 0, "");
+    try std.testing.expect(std.mem.find(u8, out.buffered(), ">Security agent</tspan>") != null);
+    try std.testing.expect(std.mem.find(u8, out.buffered(), ">verifies health</tspan>") != null);
 }

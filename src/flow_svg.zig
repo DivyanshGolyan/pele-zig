@@ -157,21 +157,18 @@ fn edges(out: *Writer, layout: flow.Layout) !void {
         labels = true;
         const x = if (layout.labels.len > 0) layout.labels[i].x else (route[1].x + route[2].x) / 2;
         const y = if (layout.labels.len > 0) layout.labels[i].y else (route[1].y + route[2].y) / 2;
-        const label = if (edge.measured) |m| m.* else text.measure(edge.label, 14);
+        const label = edge.labelSize();
         const width = label.w + 8;
         try out.writeAll("<g class=\"pele-edge-label\" data-id=\"");
         try edgeId(out, graph, i);
-        if (edge.style().text.len != 0) {
-            try coords(out, "\"><rect x=\"#\" y=\"#\" width=\"#\" height=\"21\" rx=\"3\" fill=\"var(--_bg)\"/><text", .{ x - width / 2, y - 10.5, width });
-            try styles.attribute(out, edge.style().text);
-            try coords(out, " x=\"#\" y=\"#\" text-anchor=\"middle\">", .{ x, y + 4.9 });
-            try svg.escape(out, edge.label);
-            try out.writeAll("</text></g>");
-        } else {
-            try coords(out, "\"><rect x=\"#\" y=\"#\" width=\"#\" height=\"#\" rx=\"3\" fill=\"var(--_bg)\"/>", .{ x - width / 2, y - label.h / 2, width, label.h });
-            try text.drawMeasured(out, edge.label, 14, x, y, "", edge.measured);
-            try out.writeAll("</g>");
-        }
+        try coords(out, "\"><rect x=\"#\" y=\"#\" width=\"#\" height=\"#\" rx=\"3\" fill=\"var(--_bg)\"/>", .{ x - width / 2, y - label.h / 2, width, label.h });
+        const style = edge.style();
+        if (style.text.len != 0) {
+            try out.writeAll("<text");
+            try styles.attribute(out, style.text);
+            try text.finishLabel(out, edge.label, style.size, x, y, style.font, edge.measured);
+        } else try text.drawMeasured(out, edge.label, 14, x, y, "", edge.measured);
+        try out.writeAll("</g>");
     }
     if (labels) try out.writeAll("</g>");
 }

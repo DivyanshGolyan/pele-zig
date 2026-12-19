@@ -202,6 +202,16 @@ test "rendering a plain directed edge preserves its SVG and metadata" {
 
 pub const raster = @import("raster.zig");
 
+fn labelWidth(options: raster.Options) ?u16 {
+    if (!options.readable_labels) return null;
+    const available = @as(f64, @floatFromInt(options.max_width)) / (options.max_scale orelse 1);
+    return @intFromFloat(std.math.clamp(available / 3, 144, 240));
+}
+
+fn normalWidth(_: ?*anyopaque, text: []const u8, size: f64, style: u8) f64 {
+    return metrics.defaultWidth(text, size, style);
+}
+
 fn monoWidth(_: ?*anyopaque, text: []const u8, size: f64, style: u8) f64 {
     return metrics.defaultWidth(text, size, style | 4);
 }
@@ -212,7 +222,11 @@ pub fn renderPng(scratch: std.mem.Allocator, output: std.mem.Allocator, source: 
     try options.validate();
     var drawing = std.Io.Writer.Allocating.init(output);
     defer drawing.deinit();
-    const measurer: ?TextMeasurer = if (options.monospace) .{ .width = monoWidth, .flowchart_wrap = 240 } else null;
+    const measurer: ?TextMeasurer = if (options.monospace or options.readable_labels) .{
+        .width = if (options.monospace) monoWidth else normalWidth,
+        .flowchart_wrap = if (options.monospace) 240 else 200,
+        .label_wrap = labelWidth(options),
+    } else null;
     const scope = metrics.useMeasurer(measurer);
     defer scope.restore();
     var meta = renderWithOptions(scratch, source, &drawing.writer, .{ .now_ms = options.now_ms, .measurer = measurer }) catch |err| switch (err) {
@@ -348,4 +362,21 @@ test "math results are cached only within a render and count against the output 
     out.end = 0;
     try std.testing.expectError(error.LimitExceeded, renderWithOptions(std.testing.allocator, source, &out, options));
     try std.testing.expectEqual(@as(usize, 2), calls);
+}
+
+test "styled flowchart nodes and edges draw the same wrapped lines they reserve" {
+    const t = std.testing;
+    for ([_][]const u8{
+        "graph TD\nA[Security agent verifies health]\nstyle A color:#e9b741",
+        "graph TD\nA[Security agent<br/>verifies health]\nstyle A font-weight:bold",
+        "graph TD\nA -->|Security agent verifies health| B\nlinkStyle 0 color:#e9b741,font-size:16px",
+        "graph TD\nsubgraph s [Security agent verifies health]\nA --> B\nend",
+    }) |source| {
+        var output = std.Io.Writer.Allocating.init(t.allocator);
+        defer output.deinit();
+        var meta = try renderWithOptions(t.allocator, source, &output.writer, .{ .measurer = .{ .width = monoWidth, .label_wrap = 160 } });
+        defer meta.deinit();
+        try t.expect(std.mem.find(u8, output.written(), ">Security agent</tspan>") != null);
+        try t.expect(std.mem.find(u8, output.written(), ">verifies health</tspan>") != null);
+    }
 }

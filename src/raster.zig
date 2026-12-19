@@ -20,6 +20,8 @@ pub const Options = struct {
 
     colors: ?Colors = null,
     monospace: bool = false,
+    /// Balance flowchart labels and wrap sequence messages to suit the available width.
+    readable_labels: bool = false,
     max_width: u32 = 800,
     max_height: u32 = 400,
     /// Maximum pixels per SVG unit. Null fits the available pixel bounds.
@@ -313,4 +315,25 @@ test "renderPng accepts wide requests without stretching small labels" {
     defer a.free(natural);
     try std.testing.expect(std.mem.readInt(u32, large[16..20], .big) > 1600);
     try std.testing.expect(std.mem.readInt(u32, natural[16..20], .big) < 800);
+}
+
+test "styled flowchart wraps Security agent verifies health inside the box" {
+    const a = std.testing.allocator;
+    const options = Options{ .monospace = true, .readable_labels = true, .max_width = 960, .max_height = 800, .max_scale = 1 };
+    for ([_][]const u8{
+        "\nstyle B fill:#252943,stroke:#e9b741,color:#e9b741",
+        "\nclassDef check fill:#252943,color:#e9b741,font-weight:bold\nclass B check",
+        "\nstyle B fill:#111111",
+    }) |style| {
+        const start = "flowchart TD\nA[Remote access available] --> B[";
+        const auto = try std.mem.concat(a, u8, &.{ start, "Security agent verifies health]", style });
+        defer a.free(auto);
+        const manual = try std.mem.concat(a, u8, &.{ start, "Security agent<br/>verifies health]", style });
+        defer a.free(manual);
+        const actual = try renderPng(a, a, auto, options);
+        defer a.free(actual);
+        const expected = try renderPng(a, a, manual, options);
+        defer a.free(expected);
+        try std.testing.expectEqualSlices(u8, expected, actual);
+    }
 }

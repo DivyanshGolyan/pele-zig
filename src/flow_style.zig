@@ -146,6 +146,7 @@ pub const Sheet = struct {
             try declarations.read(a, self.defaults);
         }
         for (style.inline_css.items) |css| try declarations.read(a, css);
+        if (!node) style.size = 14;
         try declarations.finish(a, style);
     }
     fn apply(self: *Sheet, a: A, d: *Declarations, name: Text) !void {
@@ -304,17 +305,7 @@ pub fn label(out: *Writer, node: flow.Node, dy: f64) !void {
         else => try out.print(" fill=\"{s}\"", .{style.ink}),
     };
     try attribute(out, style.text);
-    const y = style.size * 0.35 + dy;
-    if (style.font == 0) {
-        try svg.coords(out, " x=\"0\" y=\"#\" text-anchor=\"middle\">", .{y});
-    } else {
-        if (style.font & 1 != 0) try out.writeAll(" font-weight=\"var(--_w)\"");
-        if (style.font & 2 != 0) try out.writeAll(" font-style=\"italic\"");
-        try svg.coords(out, " text-anchor=\"middle\" xml:space=\"preserve\"><tspan x=\"0\" y=\"#\">", .{y});
-    }
-    try svg.escape(out, node.label);
-    if (style.font != 0) try out.writeAll("</tspan>");
-    try out.writeAll("</text>");
+    try @import("flow_text.zig").finishLabel(out, node.label, style.size, 0, dy, style.font, node.measured);
     if (style.internal) try out.writeAll("</a>");
 }
 
