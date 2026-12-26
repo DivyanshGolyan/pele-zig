@@ -134,7 +134,8 @@ test "PNG can mark a missing glyph in readable text without hiding a whole label
     const mixed = "flowchart TD\nA[X☃X]";
     try std.testing.expectError(error.UnsupportedText, renderPng(a, a, mixed, .{}));
     const options = Options{ .monospace = true, .mark_missing_glyphs = true };
-    try std.testing.expectError(error.UnsupportedText, renderPng(a, a, "flowchart TD\nA[你好]", options));
+    try std.testing.expectError(error.UnsupportedText, renderPng(a, a, "flowchart TD\nA[你好!]", options));
+    try std.testing.expectError(error.UnsupportedText, renderPng(a, a, "flowchart TD\nA[X\u{301}X]", options));
     const png = try renderPng(a, a, mixed, options);
     defer a.free(png);
     const blank = try renderPng(a, a, "flowchart TD\nA[X X]", options);

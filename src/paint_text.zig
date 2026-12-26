@@ -83,7 +83,9 @@ fn decode(rest: *[]const u8) !u21 {
 }
 
 // Eight monochrome rows, most significant bit on the left.
-fn symbol(cp: u21) !u64 {
+const missing_box = 0x7e4242424242427e;
+
+fn symbol(cp: u21) ?u64 {
     return switch (cp) {
         '—', '–' => 0x00000000ff000000,
         '·' => 0x0000001818000000,
@@ -102,13 +104,15 @@ fn symbol(cp: u21) !u64 {
         '📝' => 0xfc84b58ab488b0fc,
         '⚙' => 0x185a7ee7e77e5a18,
         '🤓' => 0x3c7e81db997e663c,
-        else => error.UnsupportedText,
+        else => null,
     };
 }
 
 fn layout(canvas: anytype, style: anytype, text: []const u8, origin: ?f64) !f64 {
     var rest = text;
     var width: f64 = 0;
+    var marked = false;
+    var has_alphanumeric = false;
     while (rest.len != 0) {
         const cp = try decode(&rest);
         if (cp == 0xfe0f) continue;
@@ -117,13 +121,26 @@ fn layout(canvas: anytype, style: anytype, text: []const u8, origin: ?f64) !f64 
             0xa0, '\t', '\r', '\n' => ' ',
             else => 0,
         };
-        const bits = if (ascii == 0) try symbol(cp) else 0;
-        const advance = if (ascii != 0) metrics.width(&.{ascii}, style.size, if (style.mono) 4 else @intFromBool(style.bold)) else style.size * @as(f64, if (cp > 0xffff or cp == '—') 1 else 0.58);
+        const bits: ?u64 = if (ascii == 0) symbol(cp) else 0;
+        if (std.ascii.isAlphanumeric(ascii)) has_alphanumeric = true;
+        const advance = if (bits == null) missing: {
+            if (!canvas.options.mark_missing_glyphs or cp < 0xa0) return error.UnsupportedText;
+            var buf: [4]u8 = undefined;
+            const len = std.unicode.utf8Encode(cp, &buf) catch return error.UnsupportedText;
+            const measured = metrics.width(buf[0..len], style.size, if (style.mono) 4 else 0);
+            if (measured == 0) return error.UnsupportedText;
+            marked = true;
+            break :missing measured;
+        } else if (ascii != 0)
+            metrics.width(&.{ascii}, style.size, if (style.mono) 4 else @intFromBool(style.bold))
+        else
+            style.size * @as(f64, if (cp > 0xffff or cp == '—') 1 else 0.58);
         if (origin != null and ascii != ' ' and (style.fill != null or style.stroke != null) and style.size > 0) {
-            try paint(canvas, style, origin.? + width, ascii, bits, advance);
+            try paint(canvas, style, origin.? + width, ascii, bits orelse missing_box, advance);
         }
         width += advance;
     }
+    if (marked and !has_alphanumeric) return error.UnsupportedText;
     return width;
 }
 
