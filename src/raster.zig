@@ -22,6 +22,7 @@ pub const Options = struct {
     monospace: bool = false,
     /// Balance flowchart labels and wrap sequence messages to suit the available width.
     readable_labels: bool = false,
+    mark_missing_glyphs: bool = false,
     max_width: u32 = 800,
     max_height: u32 = 400,
     /// Maximum pixels per SVG unit. Null fits the available pixel bounds.
@@ -126,6 +127,20 @@ test "PNG fits both axes and rejects unavailable glyphs and oversize requests" {
     try std.testing.expectError(error.InvalidDimensions, renderPng(a, a, sample, .{ .max_height = 0 }));
     try std.testing.expectError(error.TextTooSmall, renderPng(a, a, sample, .{ .max_width = 5 }));
     try std.testing.expectError(error.UnsupportedText, renderPng(a, a, "flowchart LR\nA[你好]", .{}));
+}
+
+test "PNG can mark a missing glyph in readable text without hiding a whole label" {
+    const a = std.testing.allocator;
+    const mixed = "flowchart TD\nA[X☃X]";
+    try std.testing.expectError(error.UnsupportedText, renderPng(a, a, mixed, .{}));
+    const options = Options{ .monospace = true, .mark_missing_glyphs = true };
+    try std.testing.expectError(error.UnsupportedText, renderPng(a, a, "flowchart TD\nA[你好]", options));
+    const png = try renderPng(a, a, mixed, options);
+    defer a.free(png);
+    const blank = try renderPng(a, a, "flowchart TD\nA[X X]", options);
+    defer a.free(blank);
+    try std.testing.expectEqualSlices(u8, blank[16..24], png[16..24]);
+    try std.testing.expect(!std.mem.eql(u8, blank, png));
 }
 
 test "decoded dark preview contains node text and an arrowhead wider than the shaft" {
