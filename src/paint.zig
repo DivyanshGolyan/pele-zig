@@ -600,3 +600,19 @@ test "series theme changes only the default series paint, not an explicit color"
     try std.testing.expectEqual(RGB{ 73, 86, 130 }, palette.colors[themed]);
     try std.testing.expectEqual(RGB{ 76, 120, 168 }, palette.colors[literal]);
 }
+
+test "middle dot paints less ink than bullet in both font modes" {
+    for ([_]bool{ false, true }) |monospace| {
+        var palette = Palette.init(.light);
+        var data: [17 * 16]u8 = @splat(0);
+        const canvas = Canvas{ .width = 16, .height = 16, .data = &data, .palette = &palette, .options = &.{ .monospace = monospace } };
+        const style = Style{ .palette = &palette, .scale = 1, .y = 12 };
+        try text.draw(canvas, style, "·");
+        const dot = data.len - std.mem.countScalar(u8, &data, 0);
+        try std.testing.expect(dot > 0);
+        @memset(&data, 0);
+        try text.draw(canvas, style, "•");
+        const bullet = data.len - std.mem.countScalar(u8, &data, 0);
+        try std.testing.expect(bullet > dot);
+    }
+}
